@@ -299,9 +299,9 @@ def test_migration_3_adds_attendance_with_backup(tmp_path, monkeypatch):
     backup = tmp_path / "v2.db.bak-20261127"
     assert backup.exists()
     con = sqlite3.connect(path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION == 3
+    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
     columns = [r[1] for r in con.execute("PRAGMA table_info(attendance)").fetchall()]
-    assert columns == ["id", "user_id", "branch", "ts", "date_str", "note"]
+    assert columns[:6] == ["id", "user_id", "branch", "ts", "date_str", "note"]  # дальше — колонки миграции 4
     indexes = {r[1] for r in con.execute("PRAGMA index_list(attendance)").fetchall()}
     assert "idx_attendance_user_date" in indexes
     assert con.execute("SELECT status FROM users WHERE telegram_id = 5").fetchone() == ("inactive",)
