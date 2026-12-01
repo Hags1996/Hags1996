@@ -13,7 +13,7 @@ import time
 from datetime import date, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin, urlsplit, parse_qs
 
 from dotenv import load_dotenv
 
@@ -39,6 +39,7 @@ import geo
 import point_screen
 import qr
 import shifts
+from attendance_report import METRICS, calculate_attendance
 from shifts import parse_date, parse_shift, format_date
 from db import ROLE_WORKER, ROLE_MANAGER, ROLE_BRANCH_ADMIN, ROLE_SUPERADMIN, MANAGEMENT_ROLES
 from db import USER_PENDING, USER_ACTIVE, USER_INACTIVE
@@ -164,14 +165,16 @@ BTN_PROFILE = "👤 Мой профиль"
 BTN_BRANCH_SCHEDULE = "🏢 Расписание филиала"
 BTN_REQUESTS = "📥 Запросы на изменение"
 BTN_EDIT_SCHEDULE = "🛠 Изменить расписание сотрудника"
+BTN_ATTENDANCE = "📊 Посещаемость"
 BTN_STAFF = "👥 Сотрудники"
 BTN_SET_ROLE = "👤 Назначить роль"
 BTN_BROADCAST = "📢 Глобальная рассылка"
 BTN_PAUSE = "⏸ Приостановить/Запустить бота"
 BTN_CALENDAR = "🗓 Календарь"
+BTN_CHECKIN = "📷 Отметиться"
 MENU_TEXTS = {
     BTN_MY_SCHEDULE, BTN_REQUEST, BTN_PROFILE, BTN_BRANCH_SCHEDULE, BTN_REQUESTS,
-    BTN_EDIT_SCHEDULE, BTN_STAFF, BTN_SET_ROLE, BTN_BROADCAST, BTN_PAUSE,
+    BTN_ATTENDANCE, BTN_EDIT_SCHEDULE, BTN_STAFF, BTN_SET_ROLE, BTN_BROADCAST, BTN_PAUSE, BTN_CHECKIN,
 }
 
 # =====================================================================
@@ -421,6 +424,8 @@ NOT_ACTIVE_TARGET_TEXT = "⚠️ Сотрудник неактивен."
 def get_main_keyboard(role: str, calendar_url: str | None = None) -> ReplyKeyboardMarkup:
     """calendar_url — ссылка на календарь со сменами пользователя (calendar_url_for); None — без кнопки."""
     markup = ReplyKeyboardMarkup(resize_keyboard=True)
+    if WEBAPP_URL:
+        markup.add(KeyboardButton(BTN_CHECKIN, web_app=WebAppInfo(urljoin(WEBAPP_URL, "checkin.html"))))
     if calendar_url:
         markup.add(KeyboardButton(BTN_CALENDAR, web_app=WebAppInfo(calendar_url)))
     markup.add(KeyboardButton(BTN_MY_SCHEDULE))
@@ -429,6 +434,7 @@ def get_main_keyboard(role: str, calendar_url: str | None = None) -> ReplyKeyboa
 
     if role in MANAGEMENT_ROLES:
         markup.add(KeyboardButton(BTN_BRANCH_SCHEDULE))
+        markup.add(KeyboardButton(BTN_ATTENDANCE))
         markup.add(KeyboardButton(BTN_REQUESTS))
         markup.add(KeyboardButton(BTN_EDIT_SCHEDULE))
         markup.add(KeyboardButton(BTN_STAFF))
@@ -648,21 +654,24 @@ async def cmd_help(message: telebot.types.Message):
         f"• <b>{BTN_MY_SCHEDULE}</b> — ваши смены на {SCHEDULE_DAYS} дней вперёд\n"
         f"• <b>{BTN_REQUEST}</b> — подача заявки руководству\n"
         f"• <b>{BTN_PROFILE}</b> — просмотр ФИО, филиала, должности и роли\n"
+        f"• <b>{BTN_CHECKIN}</b> — сканирование QR на точке с проверкой места и телефона\n"
     )
 
     if role in MANAGEMENT_ROLES:
         text += (
             "\n<b>Возможности руководства:</b>\n"
             f"• <b>{BTN_BRANCH_SCHEDULE}</b> — смены всех сотрудников филиала на {SCHEDULE_DAYS} дней\n"
+            f"• <b>{BTN_ATTENDANCE}</b> — сводка отметок прихода за последние 7 дней\n"
             f"• <b>{BTN_REQUESTS}</b> — одобрение или отклонение заявок работников\n"
             f"• <b>{BTN_EDIT_SCHEDULE}</b> — прямое назначение/редактирование смены\n"
             f"• <b>{BTN_STAFF}</b> — карточки сотрудников: сделать неактивным, вернуть в работу\n"
-            f"• /qr — ссылка для отметки прихода своего филиала (Администратору — всех), "
-            f"действует около {QR_VALID_SECONDS} секунд\n"
         )
     if role in SETPOINT_ROLES:
-        text += "• /setpoint — точка филиала (геопозиция), с ней сверяется место сотрудника при отметке прихода\n"
-        text += "• /screen — экран точки (меняющийся QR на рабочем телефоне филиала)\n"
+        text += (
+            "• /setpoint — точка филиала (геопозиция), с ней сверяется место сотрудника при отметке прихода\n"
+            "• /screen — экран точки (меняющийся QR на рабочем телефоне филиала)\n"
+            "• 📱 Сбросить привязку телефона — в карточке сотрудника\n"
+        )
 
     if role == ROLE_SUPERADMIN:
         text += (
@@ -716,7 +725,8 @@ async def cmd_start(message: telebot.types.Message):
     if not user and await point_screen.handle_screen_start(message):
         return
     if is_checkin and user and user['status'] == USER_ACTIVE:
-        await qr_checkin(message, user, payload)
+        await bot.send_message(message.chat.id, QR_SCAN_AGAIN_TEXT,
+                               reply_markup=get_main_keyboard(user["role"]))
         return
     # QR отсканировал тот, у кого ещё нет доступа: обычный /start, без отметки
     scan_again = f"\n\n{QR_SCAN_AGAIN_TEXT}" if is_checkin else ""
@@ -903,8 +913,7 @@ async def process_registration_decision(call: telebot.types.CallbackQuery):
         logger.error("Не удалось сообщить решение по доступу пользователю %s (%s)", uid_tag(target_id), type(e).__name__)
 
 # =====================================================================
-# ОТМЕТКА ПРИХОДА ПО QR (шаг 1: проверка кода в боте и /qr)
-# Сотрудник сканирует QR → Telegram открывает бота с /start chk_<филиал>_<код>.
+# ОТМЕТКА ПРИХОДА ПО QR из мини-приложения
 # Время — из сообщения Telegram (message.date), а не из часов бота: бот мог спать.
 # =====================================================================
 # Код окна t принимается в окнах t−1…t+1: после показа он живёт от 1 до 2 окон (15–30 с)
@@ -912,9 +921,15 @@ QR_VALID_SECONDS = 2 * qr.QR_WINDOW_SECONDS
 QR_NOT_SET_TEXT = "⚠️ Отметка не настроена. Сообщите руководителю."
 QR_BAD_CODE_TEXT = "❗️ Код не распознан. Отсканируйте QR на точке ещё раз."
 QR_EXPIRED_TEXT = "⏰ Код устарел, отсканируйте QR ещё раз."
-QR_SCAN_AGAIN_TEXT = "📷 После подтверждения доступа отсканируйте QR ещё раз — тогда приход отметится."
+QR_SCAN_AGAIN_TEXT = "📷 Отмечаться — кнопкой «Отметиться» в боте"
+CONSENT_VERSION = "2026-12-01"
+CONSENT_TEXT = (BASE_DIR / "docs/soglasie-otmetka.md").read_text(encoding="utf-8")
+DEVICE_REFUSED_TEXT = (
+    "❌ Отмечаться можно только с телефона, привязанного к вашему аккаунту. "
+    "Сменить телефон — через Управляющего"
+)
 
-# Точка филиала для проверки места при отметке (как сотрудник пришлёт геопозицию — решается отдельно)
+# Точка филиала для проверки геопозиции из мини-приложения
 GEO_BAD_TEXT = "❗️ Не получилось прочитать геопозицию. Отправьте её ещё раз."
 SETPOINT_ROLES = (ROLE_BRANCH_ADMIN, ROLE_SUPERADMIN)
 SETPOINT_NO_RIGHTS_TEXT = "⛔️ Точку филиала задаёт Управляющий своего филиала или Администратор."
@@ -948,7 +963,7 @@ def checkin_note(shift_time: str | None, arrived: datetime) -> str:
     return f"опоздание {late} мин" if late > 0 else ""
 
 
-async def qr_checkin(message: telebot.types.Message, user, payload: str):
+async def qr_checkin(message: telebot.types.Message, user, payload: str, data: dict):
     """Отметка прихода активного сотрудника по параметру chk_<филиал>_<код>."""
     user_id = message.from_user.id
     if not QR_SECRET_KEY:
@@ -978,6 +993,37 @@ async def qr_checkin(message: telebot.types.Message, user, payload: str):
         )
         return
 
+    if not await db.has_consent(user_id, CONSENT_VERSION):
+        markup = InlineKeyboardMarkup()
+        markup.add(InlineKeyboardButton("✅ Согласен", callback_data=f"checkin_agree:{CONSENT_VERSION}"))
+        await bot.send_message(message.chat.id, esc(CONSENT_TEXT), parse_mode="HTML", reply_markup=markup)
+        return
+    dev = data.get("dev")
+    if not isinstance(dev, str) or not re.fullmatch(r"[0-9a-f]{64}", dev):
+        await bot.send_message(message.chat.id, "❌ Не удалось прочитать метку телефона. Откройте мини-приложение ещё раз.")
+        return
+    dev_hash = hmac.new(QR_SECRET_KEY.encode(), dev.encode(), hashlib.sha256).hexdigest()
+    if not await db.bind_device(user_id, dev_hash, ts):
+        await bot.send_message(message.chat.id, DEVICE_REFUSED_TEXT)
+        return
+    point = await db.get_branch_point(branch)
+    lat, lon, acc = data.get("lat"), data.get("lon"), data.get("acc")
+    if point is None:
+        place = (None, None, geo.GEO_NO_POINT)
+    elif (type(lat) not in (int, float) or type(lon) not in (int, float)
+          or not (-90 <= lat <= 90 and -180 <= lon <= 180)):
+        place = (None, None, geo.GEO_MISSING)
+    else:
+        # Невалидная погрешность не расширяет допустимое расстояние.
+        if not isinstance(acc, (int, float)) or isinstance(acc, bool) or not (0 <= acc <= 1_000_000_000):
+            acc = None
+        place = geo.assess(point['lat'], point['lon'], float(lat), float(lon), acc)
+    await record_checkin(message, user, branch, branch_code, ts, place)
+
+
+async def record_checkin(message, user, branch, branch_code, ts, place):
+    """Общая запись прихода и уведомления; сырые координаты и метка сюда не поступают."""
+    user_id = message.from_user.id
     arrived = datetime.fromtimestamp(ts)  # местное время сервера, как и «сегодня» в расписании
     date_str = arrived.date().isoformat()
     rows = await db.get_user_schedule(user_id, date_str, date_str)
@@ -987,49 +1033,58 @@ async def qr_checkin(message: telebot.types.Message, user, payload: str):
         await bot.send_message(message.chat.id, f"ℹ️ Вы уже отметились в {datetime.fromtimestamp(earlier):%H:%M}.")
         return
 
-    logger.info("qr: приход %s, филиал %s%s", uid_tag(user_id), branch_code, f" ({note})" if note else "")
+    mark = (await db.get_attendance(user_id, date_str))[0]
+    await db.set_attendance_geo(mark['id'], *place)
+    meters, _, geo_note = place
+    place_line = (f"📍 под вопросом: ~{meters} м от точки" if geo_note == geo.GEO_FAR
+                  else f"📍 {geo_note}")
+    if geo_note != geo.GEO_OK:
+        place_line = "⚠️ " + place_line
+    logger.info("qr: приход %s, филиал %s", uid_tag(user_id), branch_code)
     note_line = f"\n⚠️ {esc(note)}" if note else ""
     await bot.send_message(
         message.chat.id,
-        f"✅ Пришёл: {arrived:%H:%M}, филиал «{esc(branch)}»{note_line}",
+        f"✅ Пришёл: {arrived:%H:%M}, филиал «{esc(branch)}»{note_line}\n{place_line}",
         parse_mode="HTML"
     )
     text = (
         f"🕘 <b>Отметка прихода</b>\n"
         f"<b>Сотрудник:</b> {esc(user['full_name'])}\n"
-        f"<b>Время:</b> {arrived:%H:%M}, филиал «{esc(branch)}»{note_line}"
+        f"<b>Время:</b> {arrived:%H:%M}, филиал «{esc(branch)}»{note_line}\n{place_line}"
     )
     # Те же получатели, что у заявок: руководство филиала, а если его нет — Администраторы
     for mgr in await db.get_request_recipients(branch, exclude_id=user_id):
         await _notify(mgr['telegram_id'], text, "QR-отметка", parse_mode="HTML")
 
 
-@bot.message_handler(commands=['qr'])
-async def cmd_qr(message: telebot.types.Message):
-    """Руководителю — текущая ссылка отметки своего филиала, Администратору — всех филиалов."""
-    user = await get_user_with_role(message.from_user.id, MANAGEMENT_ROLES)
-    if not user:
+@bot.callback_query_handler(func=lambda c: c.data.startswith('checkin_agree:'))
+async def agree_checkin(call):
+    user = await get_user_with_role(call.from_user.id, (ROLE_WORKER, *MANAGEMENT_ROLES))
+    if not user or call.message.chat.id != call.from_user.id:
+        await bot.answer_callback_query(call.id, NO_RIGHTS_TEXT, show_alert=True)
         return
-    if not QR_SECRET_KEY:
-        await bot.send_message(message.chat.id, "⚠️ Отметка не настроена: впишите QR_SECRET_KEY в .env и перезапустите бота.")
+    if call.data != f"checkin_agree:{CONSENT_VERSION}":
+        await bot.answer_callback_query(call.id, "Версия согласия устарела. Отсканируйте QR снова.")
         return
-    branches = BRANCHES if user['role'] == ROLE_SUPERADMIN else [user['branch']]
-    username = await get_bot_username()
-    now = int(time.time())  # ссылка — на текущую минуту, даже если команда пришла с опозданием
-    parts = []
-    for branch in branches:
-        code = BRANCH_CODES.get(branch)
-        if not code:
-            parts.append(f"🏢 «{esc(branch)}»: для этого филиала нет кода QR.")
-            continue
-        link = qr.make_link(username, qr.make_payload(QR_SECRET_KEY, code, now))
-        parts.append(f"🏢 «{esc(branch)}»:\n{esc(link)}")
-    await bot.send_message(
-        message.chat.id,
-        "📷 <b>Ссылка для отметки прихода</b>\n\n" + "\n\n".join(parts)
-        + f"\n\n⏳ Действует около {QR_VALID_SECONDS} секунд.",
-        parse_mode="HTML"
-    )
+    await db.agree_consent(call.from_user.id, CONSENT_VERSION, int(time.time()))
+    await bot.answer_callback_query(call.id, "Согласие сохранено")
+    await _remove_buttons(call)
+    await bot.send_message(call.message.chat.id, "✅ Теперь отсканируйте QR ещё раз")
+
+
+def checkin_payload(code):
+    """Принимаем параметр chk_… или полную Telegram-ссылку из неизменённого QR."""
+    if not isinstance(code, str) or len(code) > 1024:
+        return ""
+    if qr.parse_payload(code):
+        return code
+    try:
+        url = urlsplit(code)
+        if url.scheme == "https" and url.netloc == "t.me":
+            return parse_qs(url.query).get("start", [""])[0]
+    except ValueError:
+        pass
+    return ""
 
 
 # ---------------------------------------------------------------------
@@ -1199,13 +1254,27 @@ async def process_req_time(message: telebot.types.Message):
 
 @bot.message_handler(content_types=['web_app_data'])
 async def process_calendar_request(message: telebot.types.Message):
-    """Запрос из календаря (мини-приложение, кнопка BTN_CALENDAR → sendData)."""
+    """Единый вход sendData: kind=checkin — отметка, без kind — календарь."""
     user_id = message.from_user.id
     user = await db.get_user(user_id)
     if not user:
         await bot.send_message(message.chat.id, NOT_REGISTERED_TEXT)
         return
-    parsed = parse_calendar_data(message.web_app_data.data if message.web_app_data else None, shifts._today())
+    raw = message.web_app_data.data if message.web_app_data else None
+    try:
+        data = json.loads(raw) if raw and len(raw) <= 4096 else None
+    except (ValueError, TypeError, RecursionError):
+        data = None
+    if isinstance(data, dict) and data.get('kind') == 'checkin':
+        if user['status'] != USER_ACTIVE or message.chat.id != user_id:
+            await bot.send_message(message.chat.id, NO_RIGHTS_TEXT)
+            return
+        await qr_checkin(message, user, checkin_payload(data.get('code')), data)
+        return
+    if isinstance(data, dict) and 'kind' in data:
+        await bot.send_message(message.chat.id, BAD_CALENDAR_TEXT)
+        return
+    parsed = parse_calendar_data(raw, shifts._today())
     if not parsed:
         logger.warning("calendar: данные не приняты от %s", uid_tag(user_id))
         await bot.send_message(message.chat.id, BAD_CALENDAR_TEXT)
@@ -1375,7 +1444,33 @@ async def show_staff(chat_id, branch: str):
     await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=staff_list_keyboard(employees, branch))
 
 
+async def show_attendance_report(chat_id, branch: str):
+    today = shifts._today()
+    start, end = (today - timedelta(days=6)).isoformat(), today.isoformat()
+    data = await db.get_branch_attendance_report_data(branch, start, end)
+    employees = calculate_attendance(*data, today)
+
+    def summary(stats):
+        return (
+            f"по графику {stats['scheduled']} · пришёл {stats['arrived']} · "
+            f"опоздания {stats['late']} ({stats['late_minutes']} мин) · "
+            f"пропуски {stats['missed']} · вне графика {stats['unscheduled']} · "
+            f"под вопросом по месту {stats['questionable']}"
+        )
+
+    lines = [f"📊 <b>Посещаемость филиала «{esc(branch)}»</b>",
+             f"<i>{format_date(start)} — {format_date(end)}</i>",
+             "<i>Сегодня без отметки ещё не пропуск.</i>", ""]
+    lines.extend(f"👤 <b>{esc(emp['full_name'])}</b>: {summary(emp)}" for emp in employees)
+    if not employees:
+        lines.append("<i>Активных сотрудников нет.</i>")
+    total = {key: sum(emp[key] for emp in employees) for key in METRICS}
+    lines.append(f"<b>Итого:</b> {summary(total)}")
+    await send_long(chat_id, "\n".join(lines), parse_mode="HTML")
+
+
 BRANCH_ACTIONS = {
+    "attendance": (show_attendance_report, "посещаемость"),
     "sched": (show_branch_schedule, "расписание"),
     "reqs": (show_pending_requests, "запросы"),
     "edit": (show_edit_employees, "правку смен"),
@@ -1387,6 +1482,8 @@ async def run_branch_action(message: telebot.types.Message, action: str):
     """Руководитель сразу работает со своим филиалом, Администратор — сначала выбирает филиал."""
     user = await get_user_with_role(message.from_user.id, MANAGEMENT_ROLES)
     if not user:
+        if action == "attendance":
+            await bot.send_message(message.chat.id, NO_RIGHTS_TEXT)
         return
     show, title = BRANCH_ACTIONS[action]
     if user['role'] == ROLE_SUPERADMIN:
@@ -1397,6 +1494,11 @@ async def run_branch_action(message: telebot.types.Message, action: str):
         )
         return
     await show(message.chat.id, user['branch'])
+
+
+@bot.message_handler(func=lambda m: m.text == BTN_ATTENDANCE)
+async def view_attendance_report(message: telebot.types.Message):
+    await run_branch_action(message, "attendance")
 
 
 @bot.message_handler(func=lambda m: m.text == BTN_BRANCH_SCHEDULE)
@@ -1417,7 +1519,7 @@ async def view_staff(message: telebot.types.Message):
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith('pick_branch:'))
 async def process_pick_branch(call: telebot.types.CallbackQuery):
-    parsed = parse_callback(call.data, r"pick_branch:(sched|reqs|edit|staff):(.+)")
+    parsed = parse_callback(call.data, r"pick_branch:(sched|reqs|edit|staff|attendance):(.+)")
     if not parsed or parsed[1] not in BRANCHES:
         await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
         return
@@ -1583,6 +1685,8 @@ def can_change_status(viewer, target) -> bool:
 def card_keyboard(viewer, target) -> InlineKeyboardMarkup:
     tid = target['telegram_id']
     markup = InlineKeyboardMarkup()
+    if viewer['role'] in SETPOINT_ROLES and can_manage_branch(viewer, target['branch']):
+        markup.add(InlineKeyboardButton("📱 Сбросить привязку телефона", callback_data=f"emp_unbind:{tid}"))
     if target['status'] == USER_ACTIVE:
         markup.add(InlineKeyboardButton("🗓 Изменить смену", callback_data=f"edit_emp:{tid}"))
     if can_change_status(viewer, target):
@@ -1675,6 +1779,19 @@ async def open_employee_card(call: telebot.types.CallbackQuery):
     viewer, target, _ = access
     await bot.answer_callback_query(call.id)
     await _show_card(call, viewer, target['telegram_id'], edit=False)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith('emp_unbind:'))
+async def unbind_employee(call):
+    access = await _card_access(call, rf"emp_unbind:({_ID_RE})", roles=SETPOINT_ROLES)
+    if not access:
+        return
+    viewer, target, _ = access
+    tid = target['telegram_id']
+    await db.unbind_device(tid)
+    logger.info("unbind: %s сбросил привязку %s", uid_tag(viewer['telegram_id']), uid_tag(tid))
+    await bot.answer_callback_query(call.id, "Привязка сброшена")
+    await _notify(tid, "📱 Привязка телефона сброшена. Следующая отметка привяжет телефон заново.", "Сброс телефона")
 
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith('emp_off:'))
