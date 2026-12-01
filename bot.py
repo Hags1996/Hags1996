@@ -645,7 +645,7 @@ async def cmd_help(message: telebot.types.Message):
             f"действует около {QR_VALID_SECONDS} секунд\n"
         )
     if role in SETPOINT_ROLES:
-        text += "• /setpoint — точка филиала: с ней бот сверяет геопозицию сотрудника после отметки по QR\n"
+        text += "• /setpoint — точка филиала (геопозиция), с ней сверяется место сотрудника при отметке прихода\n"
 
     if role == ROLE_SUPERADMIN:
         text += (
@@ -892,29 +892,7 @@ QR_BAD_CODE_TEXT = "❗️ Код не распознан. Отсканируй�
 QR_EXPIRED_TEXT = "⏰ Код устарел, отсканируйте QR ещё раз."
 QR_SCAN_AGAIN_TEXT = "📷 После подтверждения доступа отсканируйте QR ещё раз — тогда приход отметится."
 
-# Проверка места по геопозиции (шаг 2): не отказ, а пометка «📍 под вопросом» для руководителя.
-# Координаты сотрудника не пишутся ни в базу, ни в логи, ни в сообщения — только расстояние до точки.
-GEO_WINDOW_TEXT = f"{geo.GEO_WINDOW_SECONDS} секунд"
-GEO_HOW_TO_LIVE = "📎 → Геопозиция → «Транслировать геопозицию»"
-GEO_PRIVACY_TEXT = "🔒 Сохраним только расстояние до точки, не ваше местоположение."
-GEO_ASK_TEXT = (
-    "📍 <b>Подтвердите, что вы на месте</b>\n"
-    f"В течение {GEO_WINDOW_TEXT} отправьте трансляцию геопозиции: {GEO_HOW_TO_LIVE}. "
-    "Когда бот ответит, трансляцию можно остановить.\n\n"
-    f"{GEO_PRIVACY_TEXT}\n"
-    "<i>Без геопозиции отметка останется с пометкой «📍 под вопросом» — решит руководитель.</i>"
-)
-GEO_FORWARDED_TEXT = (
-    "⚠️ Пересланная геопозиция или выбранное на карте место не засчитываются. "
-    f"Нужна ваша собственная трансляция: {GEO_HOW_TO_LIVE}."
-)
-GEO_NO_MARK_TEXT = "ℹ️ Геопозицию присылают сразу после отметки прихода по QR. Сначала отсканируйте QR на точке."
-GEO_LATE_TEXT = (
-    f"⏰ Геопозиция принимается в течение {GEO_WINDOW_TEXT} после отметки — время вышло. "
-    "Отметка осталась с пометкой «📍 под вопросом», решит руководитель."
-)
-GEO_NOT_NEEDED_TEXT = "ℹ️ Для этой отметки геопозиция не нужна: точка филиала не настроена."
-GEO_ALREADY_TEXT = "ℹ️ Геопозиция к этой отметке уже получена."
+# Точка филиала для проверки места при отметке (как сотрудник пришлёт геопозицию — решается отдельно)
 GEO_BAD_TEXT = "❗️ Не получилось прочитать геопозицию. Отправьте её ещё раз."
 SETPOINT_ROLES = (ROLE_BRANCH_ADMIN, ROLE_SUPERADMIN)
 SETPOINT_NO_RIGHTS_TEXT = "⛔️ Точку филиала задаёт Управляющий своего филиала или Администратор."
@@ -982,10 +960,7 @@ async def qr_checkin(message: telebot.types.Message, user, payload: str):
     date_str = arrived.date().isoformat()
     rows = await db.get_user_schedule(user_id, date_str, date_str)
     note = checkin_note(rows[0]['shift_time'] if rows else None, arrived)
-    # Точки нет — сравнивать не с чем, геопозицию не просим
-    point = await db.get_branch_point(branch)
-    geo_note = db.GEO_MISSING if point else db.GEO_NO_POINT
-    earlier = await db.add_attendance(user_id, branch, ts, date_str, note, geo_note)
+    earlier = await db.add_attendance(user_id, branch, ts, date_str, note)
     if earlier is not None:
         await bot.send_message(message.chat.id, f"ℹ️ Вы уже отметились в {datetime.fromtimestamp(earlier):%H:%M}.")
         return
@@ -997,13 +972,10 @@ async def qr_checkin(message: telebot.types.Message, user, payload: str):
         f"✅ Пришёл: {arrived:%H:%M}, филиал «{esc(branch)}»{note_line}",
         parse_mode="HTML"
     )
-    if point:
-        await bot.send_message(message.chat.id, GEO_ASK_TEXT, parse_mode="HTML")
-    no_point_line = "" if point else f"\n📍 {db.GEO_NO_POINT}"
     text = (
         f"🕘 <b>Отметка прихода</b>\n"
         f"<b>Сотрудник:</b> {esc(user['full_name'])}\n"
-        f"<b>Время:</b> {arrived:%H:%M}, филиал «{esc(branch)}»{note_line}{no_point_line}"
+        f"<b>Время:</b> {arrived:%H:%M}, филиал «{esc(branch)}»{note_line}"
     )
     # Те же получатели, что у заявок: руководство филиала, а если его нет — Администраторы
     for mgr in await db.get_request_recipients(branch, exclude_id=user_id):
@@ -1116,7 +1088,7 @@ async def process_setpoint_location(message: telebot.types.Message):
     await bot.send_message(
         message.chat.id,
         f"✅ Точка филиала «{esc(branch)}» сохранена: <code>{loc.latitude:.5f}, {loc.longitude:.5f}</code>.\n"
-        f"Теперь после отметки по QR бот попросит у сотрудника геопозицию.{acc_line}",
+        f"С ней будет сверяться место сотрудника при отметке прихода.{acc_line}",
         parse_mode="HTML",
         reply_markup=get_main_keyboard(user['role'])
     )
@@ -1126,79 +1098,6 @@ async def process_setpoint_location(message: telebot.types.Message):
 async def process_setpoint_text(message: telebot.types.Message):
     await bot.send_message(message.chat.id, SETPOINT_WAIT_TEXT, parse_mode="HTML")
 
-
-# ---------------------------------------------------------------------
-# Геопозиция сотрудника после отметки: считаем расстояние до точки и забываем координаты
-# ---------------------------------------------------------------------
-@bot.message_handler(content_types=['location', 'venue'])
-async def process_checkin_location(message: telebot.types.Message):
-    user_id = message.from_user.id
-    mark = await db.get_last_attendance(user_id)
-    age = message.date - mark['ts'] if mark else None
-    today = datetime.fromtimestamp(message.date).date().isoformat()
-    # age < 0: геопозиция отправлена раньше отметки (оба сообщения пришли одной пачкой) — не засчитываем
-    if mark is None or age < 0 or (age > geo.GEO_WINDOW_SECONDS and mark['date_str'] != today):
-        await bot.send_message(message.chat.id, GEO_NO_MARK_TEXT)
-        return
-    if mark['geo_m'] is not None:
-        await bot.send_message(message.chat.id, GEO_ALREADY_TEXT)
-        return
-    point = await db.get_branch_point(mark['branch'])
-    if mark['geo_note'] != db.GEO_MISSING or point is None:
-        await bot.send_message(message.chat.id, GEO_NOT_NEEDED_TEXT)
-        return
-    if age > geo.GEO_WINDOW_SECONDS:
-        await bot.send_message(message.chat.id, GEO_LATE_TEXT)
-        return
-    # Пересланное сообщение (forward_origin) и место с карты (venue) — не своя геопозиция.
-    # Что именно присылает Telegram в каждом случае — проверить руками.
-    if message.forward_origin is not None or message.content_type == 'venue':
-        await bot.send_message(message.chat.id, GEO_FORWARDED_TEXT)
-        return
-    loc = message.location
-    if loc is None or not geo.valid_point(loc.latitude, loc.longitude):
-        await bot.send_message(message.chat.id, GEO_BAD_TEXT)
-        return
-
-    dist = geo.distance_m(point['lat'], point['lon'], loc.latitude, loc.longitude)
-    acc = loc.horizontal_accuracy
-    live = bool(loc.live_period)   # трансляция: у Location есть live_period
-    reasons = []
-    if not geo.is_on_place(dist, acc):
-        reasons.append("далеко")
-    if not live:
-        reasons.append("не трансляция")
-    geo_note = db.GEO_DOUBT_PREFIX + ", ".join(reasons) if reasons else db.GEO_OK
-    geo_m = round(dist)
-    geo_acc = round(acc) if acc is not None else None
-    if not await db.set_attendance_geo(mark['id'], geo_m, geo_acc, geo_note):
-        await bot.send_message(message.chat.id, GEO_ALREADY_TEXT)
-        return
-    logger.info("qr-geo: %s, филиал %s: %s", uid_tag(user_id), BRANCH_CODES.get(mark['branch'], "?"), geo_note)
-
-    if not reasons:
-        await bot.send_message(
-            message.chat.id,
-            f"📍 Вы на месте (~{geo_m} м от точки), спасибо! Трансляцию можно остановить.\n"
-            "🔒 Сохранили только расстояние до точки."
-        )
-        return
-    next_time = (f"\nВ следующий раз отправьте трансляцию: {GEO_HOW_TO_LIVE}." if not live
-                 else "\nТрансляцию можно остановить.")
-    await bot.send_message(
-        message.chat.id,
-        f"📍 Получено: ~{geo_m} м от точки. Отметка с пометкой «📍 {esc(geo_note)}» — решит руководитель."
-        f"{next_time}\n🔒 Сохранили только расстояние до точки.",
-        parse_mode="HTML"
-    )
-    user = await db.get_user(user_id)
-    name = user['full_name'] if user else "—"
-    details = f", погрешность ±{geo_acc} м" if geo_acc else ""
-    if not live:
-        details += ", не трансляция"
-    text = f"📍 <b>Под вопросом:</b> {esc(name)}, ~{geo_m} м от точки{details}"
-    for mgr in await db.get_request_recipients(mark['branch'], exclude_id=user_id):
-        await _notify(mgr['telegram_id'], text, "QR-геопозиция", parse_mode="HTML")
 
 # =====================================================================
 # ХЭНДЛЕРЫ РАБОТНИКА

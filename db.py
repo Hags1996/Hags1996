@@ -51,13 +51,6 @@ NO_BRANCH = "—"
 
 SCHEMA_VERSION = 4
 
-# Значения attendance.geo_note — проверка «на месте» по геопозиции (миграция 4).
-# '' — отметка сделана до появления проверки.
-GEO_NO_POINT = "точка не настроена"           # у филиала нет точки — геопозицию не просили
-GEO_MISSING = "под вопросом: нет геопозиции"  # ждём геопозицию; не пришла за GEO_WINDOW_SECONDS (geo.py) — так и остаётся
-GEO_OK = "на месте"
-GEO_DOUBT_PREFIX = "под вопросом: "            # + причины: «далеко», «не трансляция»
-
 _UPSERT_SHIFT_SQL = (
     "INSERT INTO schedules (user_id, date_str, shift_time) VALUES (?, ?, ?) "
     "ON CONFLICT(user_id, date_str) DO UPDATE SET shift_time = excluded.shift_time"
@@ -566,10 +559,8 @@ async def decide_request(req_id: int, approve: bool):
 # ---------------------------------------------------------------------
 # Отметки прихода (QR)
 # ---------------------------------------------------------------------
-async def add_attendance(user_id: int, branch: str, ts: int, date_str: str, note: str,
-                         geo_note: str = "") -> int | None:
-    """Отметить приход: одна отметка на сотрудника в день. geo_note — начальный статус
-    проверки места (GEO_MISSING — ждём геопозицию, GEO_NO_POINT — точки нет).
+async def add_attendance(user_id: int, branch: str, ts: int, date_str: str, note: str) -> int | None:
+    """Отметить приход: одна отметка на сотрудника в день.
 
     Проверка и запись — в одной транзакции BEGIN IMMEDIATE, поэтому два
     одновременных скана не дадут двух отметок. Возвращает None, если отметка
@@ -586,8 +577,8 @@ async def add_attendance(user_id: int, branch: str, ts: int, date_str: str, note
                 await db.rollback()
                 return row[0]
             await db.execute(
-                "INSERT INTO attendance (user_id, branch, ts, date_str, note, geo_note) VALUES (?, ?, ?, ?, ?, ?)",
-                (user_id, branch, ts, date_str, note, geo_note)
+                "INSERT INTO attendance (user_id, branch, ts, date_str, note) VALUES (?, ?, ?, ?, ?)",
+                (user_id, branch, ts, date_str, note)
             )
             await db.commit()
         except BaseException:
@@ -607,19 +598,10 @@ async def get_attendance(user_id: int, date_str: str):
             return await cursor.fetchall()
 
 
-async def get_last_attendance(user_id: int):
-    """Последняя отметка сотрудника (Row) или None."""
-    async with _connect() as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(
-            "SELECT * FROM attendance WHERE user_id = ? ORDER BY ts DESC LIMIT 1", (user_id,)
-        ) as cursor:
-            return await cursor.fetchone()
-
-
 async def set_attendance_geo(attendance_id: int, geo_m: int, geo_acc: int | None, geo_note: str) -> bool:
-    """Записать результат проверки места: только расстояние и погрешность в метрах.
-    Засчитывается первая геопозиция: условие geo_m IS NULL. False — уже записано."""
+    """Записать к отметке результат проверки места (geo.assess): только расстояние и погрешность
+    в метрах и пометку — координат сотрудника здесь нет и быть не должно.
+    Засчитывается первая проверка: условие geo_m IS NULL. False — уже записано или нет такой отметки."""
     async with _connect() as db:
         cursor = await db.execute(
             "UPDATE attendance SET geo_m = ?, geo_acc = ?, geo_note = ? WHERE id = ? AND geo_m IS NULL",
