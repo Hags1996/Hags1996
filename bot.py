@@ -36,6 +36,7 @@ from telebot.types import (
 
 import db
 import geo
+import point_screen
 import qr
 import shifts
 from shifts import parse_date, parse_shift, format_date
@@ -530,6 +531,17 @@ class AccessMiddleware(BaseMiddleware):
             return await self._refuse(update, PENDING_TEXT)
 
         if not await db.is_bot_paused():
+            if user is None and await point_screen.get_screen_branch(update.from_user.id):
+                if not point_screen.is_allowed_for_screen(update):
+                    if isinstance(update, telebot.types.CallbackQuery):
+                        await bot.answer_callback_query(update.id, point_screen.SCREEN_ONLY_TEXT, show_alert=True)
+                    else:
+                        await bot.send_message(
+                            update.chat.id,
+                            point_screen.SCREEN_ONLY_TEXT,
+                            reply_markup=point_screen.get_screen_keyboard(),
+                        )
+                    return CancelUpdate()
             return None
         role = user['role'] if user else None
         logger.debug("pause: user=%s, role=%s", uid_tag(update.from_user.id), role)
@@ -567,6 +579,8 @@ async def cmd_cancel(message: telebot.types.Message):
         # Заявка на доступ ещё не подтверждена — меню пока нет
         markup = ReplyKeyboardRemove()
         text += f"\n\n{PENDING_TEXT}"
+    elif await point_screen.handle_screen_cancel(message, current_state):
+        return
     else:
         # Незарегистрированному не показываем меню работника — у него ещё ничего нет
         markup = ReplyKeyboardRemove()
@@ -607,6 +621,8 @@ async def reject_menu_in_state(message: telebot.types.Message):
 async def cmd_help(message: telebot.types.Message):
     """Справка по доступным возможностям бота с учетом роли пользователя."""
     user = await db.get_user(message.from_user.id)
+    if not user and await point_screen.handle_screen_help(message):
+        return
     if user and user['status'] == USER_PENDING:
         await bot.send_message(
             message.chat.id,
@@ -646,6 +662,7 @@ async def cmd_help(message: telebot.types.Message):
         )
     if role in SETPOINT_ROLES:
         text += "• /setpoint — точка филиала (геопозиция), с ней сверяется место сотрудника при отметке прихода\n"
+        text += "• /screen — экран точки (меняющийся QR на рабочем телефоне филиала)\n"
 
     if role == ROLE_SUPERADMIN:
         text += (
@@ -691,8 +708,13 @@ def start_payload(text) -> str:
 @bot.message_handler(commands=['start'])
 async def cmd_start(message: telebot.types.Message):
     payload = start_payload(message.text)
+    if payload.startswith(point_screen.SCREEN_START_PREFIX):
+        await point_screen.handle_bind_start(message, payload)
+        return
     is_checkin = payload.startswith(qr.START_PREFIX)
     user = await db.get_user(message.from_user.id)
+    if not user and await point_screen.handle_screen_start(message):
+        return
     if is_checkin and user and user['status'] == USER_ACTIVE:
         await qr_checkin(message, user, payload)
         return
@@ -1927,6 +1949,23 @@ async def toggle_bot_pause(message: telebot.types.Message):
         message.chat.id,
         f"Работа бота была {state_desc}. Оповещение: отправлено {sent} / не доставлено {failed}."
     )
+
+# =====================================================================
+# ЭКРАН ТОЧКИ (/screen, кнопки «▶️ Показать QR» / «⏹ Стоп»)
+# =====================================================================
+point_screen.register(
+    bot,
+    branches=BRANCHES,
+    branch_codes=BRANCH_CODES,
+    get_secret=lambda: QR_SECRET_KEY,
+    get_bot_username=get_bot_username,
+    get_user_with_role=get_user_with_role,
+    can_manage_branch=can_manage_branch,
+    uid_tag=uid_tag,
+    remove_buttons=_remove_buttons,
+    bad_callback_text=BAD_CALLBACK_TEXT,
+    no_rights_text=NO_RIGHTS_TEXT,
+)
 
 # =====================================================================
 # ПОСЛЕДНИЕ ОБРАБОТЧИКИ: ВСЁ, ЧТО НЕ ПОДОШЛО ВЫШЕ

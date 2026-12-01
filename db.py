@@ -650,3 +650,77 @@ async def set_bot_paused(paused: bool):
     async with _connect() as db:
         await db.execute("UPDATE system_settings SET value = ? WHERE key = 'is_paused'", (val,))
         await db.commit()
+
+
+# ---------------------------------------------------------------------
+# Системные настройки (system_settings)
+# ---------------------------------------------------------------------
+async def get_setting(key: str) -> str | None:
+    async with _connect() as db:
+        async with db.execute("SELECT value FROM system_settings WHERE key = ?", (key,)) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row else None
+
+
+async def set_setting(key: str, value: str):
+    async with _connect() as db:
+        await db.execute(
+            "INSERT INTO system_settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        await db.commit()
+
+
+async def swap_setting(key: str, value: str) -> str | None:
+    """Атомарно записать value по key и вернуть прежнее значение (или None)."""
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute("SELECT value FROM system_settings WHERE key = ?", (key,)) as cursor:
+                row = await cursor.fetchone()
+            await db.execute(
+                "INSERT INTO system_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+            await db.commit()
+            return row[0] if row else None
+        except BaseException:
+            await db.rollback()
+            raise
+
+
+async def delete_setting(key: str) -> bool:
+    async with _connect() as db:
+        cursor = await db.execute("DELETE FROM system_settings WHERE key = ?", (key,))
+        await db.commit()
+        return cursor.rowcount == 1
+
+
+async def pop_setting(key: str) -> str | None:
+    """Атомарно прочитать и удалить настройку (для одноразовых токенов и отвязки)."""
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute("SELECT value FROM system_settings WHERE key = ?", (key,)) as cursor:
+                row = await cursor.fetchone()
+            if not row:
+                await db.rollback()
+                return None
+            await db.execute("DELETE FROM system_settings WHERE key = ?", (key,))
+            await db.commit()
+            return row[0]
+        except BaseException:
+            await db.rollback()
+            raise
+
+
+async def get_settings_by_prefix(prefix: str) -> list[tuple[str, str]]:
+    """Все пары (key, value), у которых ключ начинается с prefix."""
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT key, value FROM system_settings WHERE substr(key, 1, ?) = ?",
+            (len(prefix), prefix),
+        ) as cursor:
+            return [(r[0], r[1]) for r in await cursor.fetchall()]
