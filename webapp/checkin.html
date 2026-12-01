@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Отметиться</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body { margin: 0 auto; max-width: 480px; padding: 32px 20px; font: 17px/1.5 system-ui, sans-serif;
+    color: var(--tg-theme-text-color, #241c15); background: var(--tg-theme-bg-color, #fff); }
+  p { min-height: 72px; }
+  button { width: 100%; padding: 16px; border: 0; border-radius: 22px; font: inherit;
+    background: var(--tg-theme-button-color, #426349); color: var(--tg-theme-button-text-color, #fff); }
+  button:disabled { opacity: .55; }
+  #geo { color: var(--tg-theme-hint-color, #5c5245); font-size: 14px; }
+</style>
+</head>
+<body>
+<p id="status" role="status" aria-live="polite">Открываем сканер…</p>
+<p id="geo" aria-live="polite"></p>
+<button id="retry" type="button">📷 Сканировать ещё раз</button>
+<script>
+(() => {
+  'use strict';
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const status = document.getElementById('status');
+  const geoStatus = document.getElementById('geo');
+  const retry = document.getElementById('retry');
+  const key = 'smena_checkin_device_v1';
+  const validDevice = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const supported = version => tg && tg.isVersionAtLeast(version);
+  let attempt = 0, scanning = false, sending = false, scanned = false, scanTimer, devicePromise;
+
+  // DeviceStorage is local to this device and bot (Bot API 9.0), never CloudStorage.
+  function storageCall(method, ...args) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('storage')), 2500);
+      try {
+        tg.DeviceStorage[method](...args, (error, value) => {
+          clearTimeout(timer);
+          if (error) reject(new Error('storage')); else resolve(value);
+        });
+      } catch (_) { clearTimeout(timer); reject(new Error('storage')); }
+    });
+  }
+  async function deviceTag() {
+    let local = null;
+    try { local = localStorage.getItem(key); } catch (_) {}
+    const native = supported('9.0') && tg.DeviceStorage;
+    if (native) {
+      try {
+        const value = await storageCall('getItem', key);
+        if (validDevice(value)) {
+          try { localStorage.setItem(key, value); } catch (_) {}
+          return value;
+        }
+      } catch (_) {
+        // A transient read error must never replace an existing native tag.
+        if (validDevice(local)) return local;
+        throw new Error('storage');
+      }
+    }
+    // Preserve the fallback tag when Telegram is upgraded to support DeviceStorage.
+    const value = validDevice(local) ? local : Array.from(
+      crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')
+    ).join('');
+    let persisted = false;
+    if (native) {
+      try { persisted = (await storageCall('setItem', key, value)) === true; } catch (_) {}
+    }
+    try {
+      localStorage.setItem(key, value);
+      persisted = localStorage.getItem(key) === value || persisted;
+    } catch (_) {}
+    if (!persisted) throw new Error('storage');
+    return value;
+  }
+
+  function locationData(id) {
+    return new Promise(resolve => {
+      let done = false;
+      const finish = data => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        const valid = data && Number.isFinite(data.lat) && Number.isFinite(data.lon)
+          && Math.abs(data.lat) <= 90 && Math.abs(data.lon) <= 180;
+        if (id === attempt) geoStatus.textContent = valid ? '📍 Геопозиция получена.' :
+          '📍 Геопозиция недоступна. Разрешите её для Telegram в настройках телефона. Место отметки будет под вопросом.';
+        resolve(valid ? data : {lat: null, lon: null, acc: null});
+      };
+      const timer = setTimeout(() => finish(null), 10000);
+      const browserLocation = () => {
+        if (!navigator.geolocation) { finish(null); return; }
+        navigator.geolocation.getCurrentPosition(position => finish({
+          lat: position.coords.latitude, lon: position.coords.longitude, acc: position.coords.accuracy
+        }), () => finish(null), {enableHighAccuracy: true, timeout: 9000, maximumAge: 0});
+      };
+      try {
+        const manager = supported('8.0') && tg.LocationManager;
+        if (!manager) { browserLocation(); return; }
+        manager.init(() => {
+          if (done) return;
+          if (!manager.isLocationAvailable) { browserLocation(); return; }
+          try {
+            manager.getLocation(data => finish(data && {
+              lat: data.latitude, lon: data.longitude, acc: data.horizontal_accuracy
+            }));
+          } catch (_) { finish(null); }
+        });
+      } catch (_) { browserLocation(); }
+    });
+  }
+
+  function stop(message) {
+    clearTimeout(scanTimer);
+    scanning = false;
+    retry.disabled = false;
+    status.textContent = message;
+  }
+  function start() {
+    if (scanning || sending) return;
+    if (!tg || !tg.platform || tg.platform === 'unknown') {
+      stop('Откройте «📷 Отметиться» кнопкой в боте Telegram.'); return;
+    }
+    if (!supported('6.4')) {
+      stop('Обновите Telegram: эта версия не поддерживает сканер QR.'); return;
+    }
+    const id = ++attempt;
+    scanned = false;
+    scanning = true;
+    retry.disabled = true;
+    status.textContent = 'Наведите камеру на QR точки. Если камера недоступна, разрешите её для Telegram в настройках телефона.';
+    geoStatus.textContent = '📍 Определяем геопозицию…';
+    const geo = locationData(id);
+    // Catch immediately: a storage error must not create an unhandled rejection.
+    if (!devicePromise) devicePromise = deviceTag().then(value => ({value}), () => {
+      devicePromise = null;
+      return {error: true};
+    });
+    const device = devicePromise;
+    scanTimer = setTimeout(() => {
+      if (id !== attempt || scanned) return;
+      try { tg.closeScanQrPopup(); } catch (_) {}
+      stop('Сканирование не завершено. Проверьте доступ Telegram к камере и попробуйте ещё раз.');
+    }, 60000);
+    try {
+      tg.showScanQrPopup({text: 'Наведите камеру на QR точки'}, text => {
+        if (id !== attempt || scanned || !scanning) return true;
+        if (typeof text !== 'string' || !text.trim() || text.length > 1024) {
+          status.textContent = 'Этот QR не подходит. Отсканируйте QR точки.';
+          return false;
+        }
+        scanned = true;
+        clearTimeout(scanTimer);
+        status.textContent = 'QR прочитан. Завершаем проверку…';
+        Promise.all([geo, device]).then(([position, tag]) => {
+          if (id !== attempt) return;
+          if (tag.error) {
+            stop('Не удалось сохранить привязку телефона. Разрешите хранение данных и попробуйте ещё раз.');
+            return;
+          }
+          sending = true;
+          try {
+            tg.sendData(JSON.stringify({kind: 'checkin', code: text.trim(), ...position, dev: tag.value}));
+            status.textContent = 'Данные отправлены. Результат отметки появится в боте.';
+          } catch (_) {
+            sending = false;
+            stop('Не удалось отправить отметку. Откройте приложение кнопкой в боте и повторите сканирование.');
+          }
+        });
+        return true;
+      });
+    } catch (_) { stop('Не удалось открыть камеру. Разрешите доступ к камере для Telegram и попробуйте ещё раз.'); }
+  }
+  retry.addEventListener('click', start);
+  if (tg) {
+    tg.ready();
+    tg.onEvent('scanQrPopupClosed', () => {
+      if (scanning && !scanned) stop('Сканер закрыт. Нажмите «Сканировать ещё раз». Если камера не открылась, проверьте разрешения Telegram.');
+    });
+  }
+  start();
+})();
+</script>
+</body>
+</html>
