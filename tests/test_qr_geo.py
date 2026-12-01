@@ -196,6 +196,13 @@ def test_location_does_not_touch_other_persons_mark(branch):
     assert marks(WORKER2) == []
 
 
+def test_location_sent_before_mark_is_not_counted(branch):
+    checkin(branch)
+    replies = send_location(branch, WORKER, *north(5), T0 - 1)   # время сообщения — до отметки
+    assert branch.texts_to(replies, WORKER) == [B.GEO_NO_MARK_TEXT]
+    assert geo_row() == (None, None, db.GEO_MISSING)
+
+
 def test_yesterdays_mark_is_not_used(branch):
     yesterday = date(2026, 10, 3)
     run(db.add_attendance(WORKER, "Абая", at(9, 0, day=yesterday), "2026-10-03", "", db.GEO_MISSING))

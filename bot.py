@@ -1136,7 +1136,8 @@ async def process_checkin_location(message: telebot.types.Message):
     mark = await db.get_last_attendance(user_id)
     age = message.date - mark['ts'] if mark else None
     today = datetime.fromtimestamp(message.date).date().isoformat()
-    if mark is None or (age > geo.GEO_WINDOW_SECONDS and mark['date_str'] != today):
+    # age < 0: геопозиция отправлена раньше отметки (оба сообщения пришли одной пачкой) — не засчитываем
+    if mark is None or age < 0 or (age > geo.GEO_WINDOW_SECONDS and mark['date_str'] != today):
         await bot.send_message(message.chat.id, GEO_NO_MARK_TEXT)
         return
     if mark['geo_m'] is not None:
