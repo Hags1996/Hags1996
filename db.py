@@ -49,7 +49,7 @@ USER_INACTIVE = "inactive"  # уволен / отклонён: доступ за
 # Филиал первого Администратора: ему филиал не важен, он выбирает его кнопками
 NO_BRANCH = "—"
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _UPSERT_SHIFT_SQL = (
     "INSERT INTO schedules (user_id, date_str, shift_time) VALUES (?, ?, ?) "
@@ -219,6 +219,27 @@ async def _migrate(db, today: date):
         """)
         await db.execute("CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, date_str)")
         await db.execute("PRAGMA user_version = 3")
+
+    if version < 4:
+        # Проверка места при отметке. Храним только расстояние до точки и погрешность (метры),
+        # координаты сотрудника — нигде. Координаты точки филиала — не персональные данные.
+        async with db.execute("PRAGMA table_info(attendance)") as cursor:
+            columns = {row[1] for row in await cursor.fetchall()}
+        if "geo_m" not in columns:
+            await db.execute("ALTER TABLE attendance ADD COLUMN geo_m INTEGER")
+        if "geo_acc" not in columns:
+            await db.execute("ALTER TABLE attendance ADD COLUMN geo_acc INTEGER")
+        if "geo_note" not in columns:
+            await db.execute("ALTER TABLE attendance ADD COLUMN geo_note TEXT NOT NULL DEFAULT ''")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS branch_points (
+                branch TEXT PRIMARY KEY,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+        """)
+        await db.execute("PRAGMA user_version = 4")
 
 
 # ---------------------------------------------------------------------
@@ -575,6 +596,43 @@ async def get_attendance(user_id: int, date_str: str):
             (user_id, date_str)
         ) as cursor:
             return await cursor.fetchall()
+
+
+async def set_attendance_geo(attendance_id: int, geo_m: int, geo_acc: int | None, geo_note: str) -> bool:
+    """Записать к отметке результат проверки места (geo.assess): только расстояние и погрешность
+    в метрах и пометку — координат сотрудника здесь нет и быть не должно.
+    Засчитывается первая проверка: условие geo_m IS NULL. False — уже записано или нет такой отметки."""
+    async with _connect() as db:
+        cursor = await db.execute(
+            "UPDATE attendance SET geo_m = ?, geo_acc = ?, geo_note = ? WHERE id = ? AND geo_m IS NULL",
+            (geo_m, geo_acc, geo_note, attendance_id)
+        )
+        await db.commit()
+        return cursor.rowcount == 1
+
+
+# ---------------------------------------------------------------------
+# Точки филиалов (координаты места работы, не сотрудников)
+# ---------------------------------------------------------------------
+async def set_branch_point(branch: str, lat: float, lon: float, updated_at: int):
+    async with _connect() as db:
+        await db.execute(
+            "INSERT INTO branch_points (branch, lat, lon, updated_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(branch) DO UPDATE SET lat = excluded.lat, lon = excluded.lon, "
+            "updated_at = excluded.updated_at",
+            (branch, lat, lon, updated_at)
+        )
+        await db.commit()
+
+
+async def get_branch_point(branch: str):
+    """Row(lat, lon, updated_at) или None, если точка филиала не задана."""
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT lat, lon, updated_at FROM branch_points WHERE branch = ?", (branch,)
+        ) as cursor:
+            return await cursor.fetchone()
 
 
 # ---------------------------------------------------------------------

@@ -35,6 +35,7 @@ from telebot.types import (
 )
 
 import db
+import geo
 import qr
 import shifts
 from shifts import parse_date, parse_shift, format_date
@@ -196,12 +197,16 @@ class AdminBroadcastState(StatesGroup):
     message_text = State()
     confirm = State()
 
+class SetPointState(StatesGroup):
+    point = State()   # ждём геопозицию точки филиала (/setpoint)
+
 ALL_STATES = [
     RegistrationState.full_name, RegistrationState.branch, RegistrationState.position,
     RequestScheduleState.date_str, RequestScheduleState.desired_time,
     EditScheduleState.target_user_id, EditScheduleState.date_str, EditScheduleState.shift_time,
     AdminSetRoleState.target_user_id,
     AdminBroadcastState.message_text, AdminBroadcastState.confirm,
+    SetPointState.point,
 ]
 
 # =====================================================================
@@ -639,6 +644,8 @@ async def cmd_help(message: telebot.types.Message):
             f"• /qr — ссылка для отметки прихода своего филиала (Администратору — всех), "
             f"действует около {QR_VALID_SECONDS} секунд\n"
         )
+    if role in SETPOINT_ROLES:
+        text += "• /setpoint — точка филиала (геопозиция), с ней сверяется место сотрудника при отметке прихода\n"
 
     if role == ROLE_SUPERADMIN:
         text += (
@@ -885,6 +892,14 @@ QR_BAD_CODE_TEXT = "❗️ Код не распознан. Отсканируй�
 QR_EXPIRED_TEXT = "⏰ Код устарел, отсканируйте QR ещё раз."
 QR_SCAN_AGAIN_TEXT = "📷 После подтверждения доступа отсканируйте QR ещё раз — тогда приход отметится."
 
+# Точка филиала для проверки места при отметке (как сотрудник пришлёт геопозицию — решается отдельно)
+GEO_BAD_TEXT = "❗️ Не получилось прочитать геопозицию. Отправьте её ещё раз."
+SETPOINT_ROLES = (ROLE_BRANCH_ADMIN, ROLE_SUPERADMIN)
+SETPOINT_NO_RIGHTS_TEXT = "⛔️ Точку филиала задаёт Управляющий своего филиала или Администратор."
+SETPOINT_WAIT_TEXT = (
+    "📍 Жду геопозицию точки: 📎 → Геопозиция.\n\n<i>Для отмены введите /cancel</i>"
+)
+
 _bot_username: str | None = None
 
 
@@ -993,6 +1008,96 @@ async def cmd_qr(message: telebot.types.Message):
         + f"\n\n⏳ Действует около {QR_VALID_SECONDS} секунд.",
         parse_mode="HTML"
     )
+
+
+# ---------------------------------------------------------------------
+# Точка филиала (/setpoint): Управляющий — своего филиала, Администратор — любого
+# ---------------------------------------------------------------------
+@bot.message_handler(commands=['setpoint'])
+async def cmd_setpoint(message: telebot.types.Message):
+    user = await get_user_with_role(message.from_user.id, SETPOINT_ROLES)
+    if not user:
+        await bot.send_message(message.chat.id, SETPOINT_NO_RIGHTS_TEXT)
+        return
+    if user['role'] == ROLE_SUPERADMIN:
+        markup = InlineKeyboardMarkup()
+        for b in BRANCHES:
+            markup.add(InlineKeyboardButton(text=f"🏢 {b}", callback_data=f"setpoint:{b}"))
+        markup.add(InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_action"))
+        await bot.send_message(message.chat.id, "📍 Выберите филиал, чтобы задать его точку:", reply_markup=markup)
+        return
+    await start_setpoint(message.chat.id, message.from_user.id, user['branch'])
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith('setpoint:'))
+async def process_setpoint_branch(call: telebot.types.CallbackQuery):
+    parsed = parse_callback(call.data, r"setpoint:(.+)")
+    if not parsed or parsed[0] not in BRANCHES:
+        await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
+        return
+    user = await get_user_with_role(call.from_user.id, SETPOINT_ROLES)
+    if not user or not can_manage_branch(user, parsed[0]):
+        await bot.answer_callback_query(call.id, NO_RIGHTS_TEXT, show_alert=True)
+        return
+    await bot.answer_callback_query(call.id)
+    await _remove_buttons(call)
+    await start_setpoint(call.message.chat.id, call.from_user.id, parsed[0])
+
+
+async def start_setpoint(chat_id: int, user_id: int, branch: str):
+    point = await db.get_branch_point(branch)
+    now_line = (f"Сейчас точка задана {datetime.fromtimestamp(point['updated_at']):%d.%m.%Y %H:%M}, "
+                "новая её заменит." if point else "Сейчас точка не задана.")
+    await bot.set_state(user_id, SetPointState.point, chat_id)
+    async with bot.retrieve_data(user_id, chat_id) as data:
+        data['point_branch'] = branch
+    await bot.send_message(
+        chat_id,
+        f"📍 <b>Точка филиала «{esc(branch)}»</b>\n"
+        "Пришлите геопозицию точки: стоя у входа — 📎 → Геопозиция → «Отправить свою геопозицию», "
+        "или выберите место на карте.\n"
+        f"При отметке по QR сотрудник «на месте», если он не дальше {geo.POINT_RADIUS_M} м от точки "
+        f"(плюс погрешность телефона, не больше {geo.MAX_ACCURACY_M} м).\n"
+        f"{now_line}\n\n<i>Для отмены введите /cancel</i>",
+        parse_mode="HTML"
+    )
+
+
+@bot.message_handler(content_types=['location', 'venue'], state=SetPointState.point)
+async def process_setpoint_location(message: telebot.types.Message):
+    async with bot.retrieve_data(message.from_user.id, message.chat.id) as data:
+        branch = data.get('point_branch')
+    user = await get_user_with_role(message.from_user.id, SETPOINT_ROLES)
+    if not user or not branch or not can_manage_branch(user, branch):
+        await bot.delete_state(message.from_user.id, message.chat.id)
+        await bot.send_message(message.chat.id, SETPOINT_NO_RIGHTS_TEXT)
+        return
+    loc = message.location
+    if loc is None or not geo.valid_point(loc.latitude, loc.longitude):
+        await bot.send_message(message.chat.id, f"{GEO_BAD_TEXT}\n\n<i>Для отмены введите /cancel</i>",
+                               parse_mode="HTML")
+        return
+    await db.set_branch_point(branch, loc.latitude, loc.longitude, message.date)
+    await bot.delete_state(message.from_user.id, message.chat.id)
+    logger.info("setpoint: %s задал точку филиала %s", uid_tag(message.from_user.id),
+                BRANCH_CODES.get(branch, "?"))
+    acc = loc.horizontal_accuracy
+    acc_line = (f"\n⚠️ Погрешность телефона ±{round(acc)} м — лучше задать точку ещё раз, стоя у входа."
+                if acc and acc > geo.POINT_RADIUS_M else "")
+    # Координаты филиала — не персональные данные, их можно показать
+    await bot.send_message(
+        message.chat.id,
+        f"✅ Точка филиала «{esc(branch)}» сохранена: <code>{loc.latitude:.5f}, {loc.longitude:.5f}</code>.\n"
+        f"С ней будет сверяться место сотрудника при отметке прихода.{acc_line}",
+        parse_mode="HTML",
+        reply_markup=get_main_keyboard(user['role'])
+    )
+
+
+@bot.message_handler(state=SetPointState.point)
+async def process_setpoint_text(message: telebot.types.Message):
+    await bot.send_message(message.chat.id, SETPOINT_WAIT_TEXT, parse_mode="HTML")
+
 
 # =====================================================================
 # ХЭНДЛЕРЫ РАБОТНИКА
