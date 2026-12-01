@@ -49,7 +49,7 @@ USER_INACTIVE = "inactive"  # уволен / отклонён: доступ за
 # Филиал первого Администратора: ему филиал не важен, он выбирает его кнопками
 NO_BRANCH = "—"
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _UPSERT_SHIFT_SQL = (
     "INSERT INTO schedules (user_id, date_str, shift_time) VALUES (?, ?, ?) "
@@ -240,6 +240,24 @@ async def _migrate(db, today: date):
             )
         """)
         await db.execute("PRAGMA user_version = 4")
+
+    if version < 5:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS user_devices (
+                user_id INTEGER PRIMARY KEY,
+                dev_hash TEXT NOT NULL,
+                bound_at INTEGER NOT NULL
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS consents (
+                user_id INTEGER NOT NULL,
+                version TEXT NOT NULL,
+                agreed_at INTEGER NOT NULL,
+                PRIMARY KEY(user_id, version)
+            )
+        """)
+        await db.execute("PRAGMA user_version = 5")
 
 
 # ---------------------------------------------------------------------
@@ -598,13 +616,13 @@ async def get_attendance(user_id: int, date_str: str):
             return await cursor.fetchall()
 
 
-async def set_attendance_geo(attendance_id: int, geo_m: int, geo_acc: int | None, geo_note: str) -> bool:
+async def set_attendance_geo(attendance_id: int, geo_m: int | None, geo_acc: int | None, geo_note: str) -> bool:
     """Записать к отметке результат проверки места (geo.assess): только расстояние и погрешность
     в метрах и пометку — координат сотрудника здесь нет и быть не должно.
-    Засчитывается первая проверка: условие geo_m IS NULL. False — уже записано или нет такой отметки."""
+    Засчитывается первая проверка: geo_m IS NULL и пустая geo_note. False — уже записано или нет такой отметки."""
     async with _connect() as db:
         cursor = await db.execute(
-            "UPDATE attendance SET geo_m = ?, geo_acc = ?, geo_note = ? WHERE id = ? AND geo_m IS NULL",
+            "UPDATE attendance SET geo_m = ?, geo_acc = ?, geo_note = ? WHERE id = ? AND geo_m IS NULL AND geo_note = ''",
             (geo_m, geo_acc, geo_note, attendance_id)
         )
         await db.commit()
@@ -649,4 +667,72 @@ async def set_bot_paused(paused: bool):
     val = '1' if paused else '0'
     async with _connect() as db:
         await db.execute("UPDATE system_settings SET value = ? WHERE key = 'is_paused'", (val,))
+        await db.commit()
+
+
+# ---------------------------------------------------------------------
+# Согласие и телефон для отметок (только HMAC, исходную метку не принимаем)
+# ---------------------------------------------------------------------
+async def has_consent(user_id: int, version: str) -> bool:
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT 1 FROM consents WHERE user_id = ? AND version = ?", (user_id, version)
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
+
+async def agree_consent(user_id: int, version: str, agreed_at: int):
+    """Повторное согласие не меняет время первого принятия версии."""
+    async with _connect() as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO consents (user_id, version, agreed_at) VALUES (?, ?, ?)",
+            (user_id, version, agreed_at)
+        )
+        await db.commit()
+
+
+async def get_device(user_id: int):
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM user_devices WHERE user_id = ?", (user_id,)) as cursor:
+            return await cursor.fetchone()
+
+
+async def bind_device(user_id: int, dev_hash: str, bound_at: int) -> bool:
+    """Атомарно привязать первый телефон либо проверить прежний.
+
+    Пустой хэш означает сброс Управляющим. Две конкурентные первые отметки
+    не могут привязать разные телефоны: проверка и запись в одной транзакции.
+    """
+    if not dev_hash:
+        return False
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            await db.execute(
+                "INSERT OR IGNORE INTO user_devices (user_id, dev_hash, bound_at) VALUES (?, ?, ?)",
+                (user_id, dev_hash, bound_at)
+            )
+            await db.execute(
+                "UPDATE user_devices SET dev_hash = ?, bound_at = ? WHERE user_id = ? AND dev_hash = ''",
+                (dev_hash, bound_at, user_id)
+            )
+            async with db.execute(
+                "SELECT dev_hash FROM user_devices WHERE user_id = ?", (user_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+            accepted = row[0] == dev_hash
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+        return accepted
+
+
+async def unbind_device(user_id: int):
+    """Сбросить привязку без удаления записи."""
+    async with _connect() as db:
+        await db.execute(
+            "UPDATE user_devices SET dev_hash = '', bound_at = 0 WHERE user_id = ?", (user_id,)
+        )
         await db.commit()

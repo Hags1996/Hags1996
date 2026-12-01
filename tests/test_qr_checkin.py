@@ -1,4 +1,5 @@
-"""QR-отметка прихода (шаг 1): код в ссылке /start chk_…, таблица attendance, команда /qr."""
+"""QR-отметка через мини-приложение, совместимость кодов и история прихода."""
+import json
 import logging
 import re
 import sqlite3
@@ -11,6 +12,7 @@ import pytest
 import bot as B
 import db
 import qr
+import geo
 from conftest import ADMIN_ID, FIXED_TODAY, register, run
 
 SECRET = "test-qr-secret-not-real"
@@ -40,7 +42,7 @@ def payload(branch_code="abaya", ts=None) -> str:
     return qr.make_payload(SECRET, branch_code, at(9, 0) if ts is None else ts)
 
 
-def scan(tg, user_id, start_param, ts):
+def start_scan(tg, user_id, start_param, ts):
     """Сотрудник открыл ссылку из QR: Telegram присылает «/start <параметр>» со временем ts."""
     uid = tg._next_id()
     return tg._run({"update_id": uid, "message": {
@@ -48,6 +50,18 @@ def scan(tg, user_id, start_param, ts):
         "chat": {"id": user_id, "type": "private"},
         "from": {"id": user_id, "is_bot": False, "first_name": "Test"},
         "entities": [{"type": "bot_command", "offset": 0, "length": len("/start")}]}})
+
+
+def scan(tg, user_id, start_param, ts):
+    """JSON мини-приложения приходит с серверным временем Telegram."""
+    uid = tg._next_id()
+    data = {"kind": "checkin", "code": start_param, "dev": "a1" * 32,
+            "lat": None, "lon": None, "acc": None}
+    return tg._run({"update_id": uid, "message": {
+        "message_id": uid, "date": ts,
+        "web_app_data": {"button_text": "📷 Отметиться", "data": json.dumps(data)},
+        "chat": {"id": user_id, "type": "private"},
+        "from": {"id": user_id, "is_bot": False, "first_name": "Test"}}})
 
 
 def marks(user_id, date_str=TODAY):
@@ -61,6 +75,8 @@ def branch(tg):
     register(tg, WORKER2, name="Пробная Анна", branch="Абая")
     register(tg, MANAGER, name="Руководов Рустам", branch="Абая", position="Менеджер")
     run(db.update_user_role(MANAGER, db.ROLE_MANAGER))
+    for user_id in (WORKER, WORKER2):
+        run(db.agree_consent(user_id, B.CONSENT_VERSION, at(8, 0)))
     return tg
 
 
@@ -95,7 +111,7 @@ def test_valid_code_marks_arrival_and_notifies_manager(branch):
     run(db.set_shift(WORKER, TODAY, "09:00 - 18:00"))
     replies = scan(branch, WORKER, payload(ts=at(8, 55)), at(8, 55))
 
-    assert branch.texts_to(replies, WORKER) == ["✅ Пришёл: 08:55, филиал «Абая»"]
+    assert branch.texts_to(replies, WORKER) == [f"✅ Пришёл: 08:55, филиал «Абая»\n⚠️ 📍 {geo.GEO_NO_POINT}"]
     to_manager = branch.texts_to(replies, MANAGER)
     assert len(to_manager) == 1
     assert "Тестов Тест" in to_manager[0] and "08:55" in to_manager[0]
@@ -177,12 +193,13 @@ def test_time_comes_from_message_date_not_bot_clock(branch):
 
 def test_late_and_off_schedule_notes(branch):
     register(branch, WORKER3, name="Безграфиков Борис", branch="Абая")
+    run(db.agree_consent(WORKER3, B.CONSENT_VERSION, at(8, 0)))
     run(db.set_shift(WORKER, TODAY, "09:00 - 18:00"))
     run(db.set_shift(WORKER2, TODAY, "Выходной"))
     code = payload(ts=at(9, 17))
 
     replies = scan(branch, WORKER, code, at(9, 17))
-    assert branch.texts_to(replies, WORKER) == ["✅ Пришёл: 09:17, филиал «Абая»\n⚠️ опоздание 17 мин"]
+    assert branch.texts_to(replies, WORKER) == [f"✅ Пришёл: 09:17, филиал «Абая»\n⚠️ опоздание 17 мин\n⚠️ 📍 {geo.GEO_NO_POINT}"]
     assert "опоздание 17 мин" in branch.texts_to(replies, MANAGER)[0]
 
     replies = scan(branch, WORKER2, code, at(9, 17))
@@ -214,14 +231,14 @@ def test_inactive_and_pending_are_not_marked(branch):
     assert marks(WORKER) == []
 
     register(branch, WORKER3, name="Ждущий Жан", branch="Абая", approve=False)
-    replies = scan(branch, WORKER3, payload(), at(9, 0))
+    replies = start_scan(branch, WORKER3, payload(), at(9, 0))
     text = branch.texts_to(replies, WORKER3)[0]
     assert B.PENDING_TEXT in text and B.QR_SCAN_AGAIN_TEXT in text
     assert marks(WORKER3) == []
 
 
 def test_unregistered_user_starts_registration(tg):
-    replies = scan(tg, WORKER, payload(), at(9, 0))
+    replies = start_scan(tg, WORKER, payload(), at(9, 0))
     text = tg.texts_to(replies, WORKER)[0]
     assert "Введите ваше ФИО" in text and B.QR_SCAN_AGAIN_TEXT in text
     assert run(db.get_user(WORKER)) is None
@@ -233,7 +250,6 @@ def test_secret_not_set(branch, monkeypatch):
     replies = scan(branch, WORKER, payload(), at(9, 0))
     assert branch.texts_to(replies, WORKER) == [B.QR_NOT_SET_TEXT]
     assert marks(WORKER) == []
-    assert "не настроена" in branch.texts_to(branch.send(MANAGER, "/qr"), MANAGER)[0]
 
 
 def test_logs_have_no_names_or_ids(branch, caplog):
@@ -248,29 +264,22 @@ def test_logs_have_no_names_or_ids(branch, caplog):
 
 # --- /qr ---
 
-def test_qr_command_not_for_worker(branch):
-    assert branch.texts_to(branch.send(WORKER, "/qr"), WORKER) == []
+@pytest.mark.parametrize("user_id", [WORKER, MANAGER, ADMIN_ID])
+def test_qr_command_is_removed(branch, user_id):
+    assert branch.texts_to(branch.send(user_id, "/qr"), user_id) == ["🤔 Не понял. Нажмите /help"]
+    assert not any("qr" in handler.get("filters", {}).get("commands", [])
+                   for handler in B.bot.message_handlers)
 
 
-def test_manager_gets_own_branch_link_that_works(branch):
-    text = branch.texts_to(branch.send(MANAGER, "/qr"), MANAGER)[0]
-    assert "около 30 секунд" in text
-    links = re.findall(rf"https://t\.me/{BOT_NAME}\?start=(chk_[a-z0-9]+_[0-9a-f]+)", text)
-    assert len(links) == 1 and links[0].startswith("chk_abaya_")
-
-    replies = scan(branch, WORKER, links[0], int(time.time()))
-    assert branch.texts_to(replies, WORKER)[0].startswith("✅ Пришёл")
+@pytest.mark.parametrize("user_id", [WORKER, MANAGER, ADMIN_ID])
+def test_help_does_not_mention_qr(branch, user_id):
+    assert "/qr" not in branch.texts_to(branch.send(user_id, "/help"), user_id)[0]
 
 
-def test_admin_gets_links_of_all_branches(branch):
-    text = branch.texts_to(branch.send(ADMIN_ID, "/qr"), ADMIN_ID)[0]
-    for code in B.BRANCH_CODES.values():
-        assert f"start=chk_{code}_" in text
-
-
-def test_help_mentions_qr_for_management_only(branch):
-    assert "/qr" in branch.texts_to(branch.send(MANAGER, "/help"), MANAGER)[0]
-    assert "/qr" not in branch.texts_to(branch.send(WORKER, "/help"), WORKER)[0]
+def test_start_qr_directs_to_button_without_marking(branch):
+    replies = start_scan(branch, WORKER, payload(), at(9, 0))
+    assert branch.texts_to(replies, WORKER) == [B.QR_SCAN_AGAIN_TEXT]
+    assert marks(WORKER) == []
 
 
 # --- база ---
