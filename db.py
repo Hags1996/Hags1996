@@ -736,3 +736,32 @@ async def unbind_device(user_id: int):
             "UPDATE user_devices SET dev_hash = '', bound_at = 0 WHERE user_id = ?", (user_id,)
         )
         await db.commit()
+
+
+async def get_branch_attendance_report_data(branch: str, date_from: str, date_to: str):
+    """Три SELECT на филиал: активные сотрудники, график и отметки периода.
+
+    Состав филиала определяется текущими users.branch и users.status.
+    """
+    async with _connect() as connection:
+        connection.row_factory = aiosqlite.Row
+        async with connection.execute(
+            "SELECT telegram_id, full_name FROM users WHERE branch = ? AND status = ? ORDER BY full_name, telegram_id",
+            (branch, USER_ACTIVE),
+        ) as cursor:
+            employees = await cursor.fetchall()
+        async with connection.execute(
+            "SELECT s.user_id, s.date_str, s.shift_time FROM schedules s "
+            "JOIN users u ON u.telegram_id = s.user_id "
+            "WHERE u.branch = ? AND u.status = ? AND s.date_str >= ? AND s.date_str <= ?",
+            (branch, USER_ACTIVE, date_from, date_to),
+        ) as cursor:
+            schedules = await cursor.fetchall()
+        async with connection.execute(
+            "SELECT a.user_id, a.date_str, a.note, a.geo_note FROM attendance a "
+            "JOIN users u ON u.telegram_id = a.user_id "
+            "WHERE u.branch = ? AND u.status = ? AND a.date_str >= ? AND a.date_str <= ?",
+            (branch, USER_ACTIVE, date_from, date_to),
+        ) as cursor:
+            attendance = await cursor.fetchall()
+    return employees, schedules, attendance

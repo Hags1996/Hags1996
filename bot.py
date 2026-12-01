@@ -38,6 +38,7 @@ import db
 import geo
 import qr
 import shifts
+from attendance_report import METRICS, calculate_attendance
 from shifts import parse_date, parse_shift, format_date
 from db import ROLE_WORKER, ROLE_MANAGER, ROLE_BRANCH_ADMIN, ROLE_SUPERADMIN, MANAGEMENT_ROLES
 from db import USER_PENDING, USER_ACTIVE, USER_INACTIVE
@@ -163,6 +164,7 @@ BTN_PROFILE = "👤 Мой профиль"
 BTN_BRANCH_SCHEDULE = "🏢 Расписание филиала"
 BTN_REQUESTS = "📥 Запросы на изменение"
 BTN_EDIT_SCHEDULE = "🛠 Изменить расписание сотрудника"
+BTN_ATTENDANCE = "📊 Посещаемость"
 BTN_STAFF = "👥 Сотрудники"
 BTN_SET_ROLE = "👤 Назначить роль"
 BTN_BROADCAST = "📢 Глобальная рассылка"
@@ -171,7 +173,7 @@ BTN_CALENDAR = "🗓 Календарь"
 BTN_CHECKIN = "📷 Отметиться"
 MENU_TEXTS = {
     BTN_MY_SCHEDULE, BTN_REQUEST, BTN_PROFILE, BTN_BRANCH_SCHEDULE, BTN_REQUESTS,
-    BTN_EDIT_SCHEDULE, BTN_STAFF, BTN_SET_ROLE, BTN_BROADCAST, BTN_PAUSE, BTN_CHECKIN,
+    BTN_ATTENDANCE, BTN_EDIT_SCHEDULE, BTN_STAFF, BTN_SET_ROLE, BTN_BROADCAST, BTN_PAUSE, BTN_CHECKIN,
 }
 
 # =====================================================================
@@ -431,6 +433,7 @@ def get_main_keyboard(role: str, calendar_url: str | None = None) -> ReplyKeyboa
 
     if role in MANAGEMENT_ROLES:
         markup.add(KeyboardButton(BTN_BRANCH_SCHEDULE))
+        markup.add(KeyboardButton(BTN_ATTENDANCE))
         markup.add(KeyboardButton(BTN_REQUESTS))
         markup.add(KeyboardButton(BTN_EDIT_SCHEDULE))
         markup.add(KeyboardButton(BTN_STAFF))
@@ -642,6 +645,7 @@ async def cmd_help(message: telebot.types.Message):
         text += (
             "\n<b>Возможности руководства:</b>\n"
             f"• <b>{BTN_BRANCH_SCHEDULE}</b> — смены всех сотрудников филиала на {SCHEDULE_DAYS} дней\n"
+            f"• <b>{BTN_ATTENDANCE}</b> — сводка отметок прихода за последние 7 дней\n"
             f"• <b>{BTN_REQUESTS}</b> — одобрение или отклонение заявок работников\n"
             f"• <b>{BTN_EDIT_SCHEDULE}</b> — прямое назначение/редактирование смены\n"
             f"• <b>{BTN_STAFF}</b> — карточки сотрудников: сделать неактивным, вернуть в работу\n"
@@ -1416,7 +1420,33 @@ async def show_staff(chat_id, branch: str):
     await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=staff_list_keyboard(employees, branch))
 
 
+async def show_attendance_report(chat_id, branch: str):
+    today = shifts._today()
+    start, end = (today - timedelta(days=6)).isoformat(), today.isoformat()
+    data = await db.get_branch_attendance_report_data(branch, start, end)
+    employees = calculate_attendance(*data, today)
+
+    def summary(stats):
+        return (
+            f"по графику {stats['scheduled']} · пришёл {stats['arrived']} · "
+            f"опоздания {stats['late']} ({stats['late_minutes']} мин) · "
+            f"пропуски {stats['missed']} · вне графика {stats['unscheduled']} · "
+            f"под вопросом по месту {stats['questionable']}"
+        )
+
+    lines = [f"📊 <b>Посещаемость филиала «{esc(branch)}»</b>",
+             f"<i>{format_date(start)} — {format_date(end)}</i>",
+             "<i>Сегодня без отметки ещё не пропуск.</i>", ""]
+    lines.extend(f"👤 <b>{esc(emp['full_name'])}</b>: {summary(emp)}" for emp in employees)
+    if not employees:
+        lines.append("<i>Активных сотрудников нет.</i>")
+    total = {key: sum(emp[key] for emp in employees) for key in METRICS}
+    lines.append(f"<b>Итого:</b> {summary(total)}")
+    await send_long(chat_id, "\n".join(lines), parse_mode="HTML")
+
+
 BRANCH_ACTIONS = {
+    "attendance": (show_attendance_report, "посещаемость"),
     "sched": (show_branch_schedule, "расписание"),
     "reqs": (show_pending_requests, "запросы"),
     "edit": (show_edit_employees, "правку смен"),
@@ -1428,6 +1458,8 @@ async def run_branch_action(message: telebot.types.Message, action: str):
     """Руководитель сразу работает со своим филиалом, Администратор — сначала выбирает филиал."""
     user = await get_user_with_role(message.from_user.id, MANAGEMENT_ROLES)
     if not user:
+        if action == "attendance":
+            await bot.send_message(message.chat.id, NO_RIGHTS_TEXT)
         return
     show, title = BRANCH_ACTIONS[action]
     if user['role'] == ROLE_SUPERADMIN:
@@ -1438,6 +1470,11 @@ async def run_branch_action(message: telebot.types.Message, action: str):
         )
         return
     await show(message.chat.id, user['branch'])
+
+
+@bot.message_handler(func=lambda m: m.text == BTN_ATTENDANCE)
+async def view_attendance_report(message: telebot.types.Message):
+    await run_branch_action(message, "attendance")
 
 
 @bot.message_handler(func=lambda m: m.text == BTN_BRANCH_SCHEDULE)
@@ -1458,7 +1495,7 @@ async def view_staff(message: telebot.types.Message):
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith('pick_branch:'))
 async def process_pick_branch(call: telebot.types.CallbackQuery):
-    parsed = parse_callback(call.data, r"pick_branch:(sched|reqs|edit|staff):(.+)")
+    parsed = parse_callback(call.data, r"pick_branch:(sched|reqs|edit|staff|attendance):(.+)")
     if not parsed or parsed[1] not in BRANCHES:
         await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
         return
