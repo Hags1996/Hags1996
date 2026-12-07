@@ -83,6 +83,22 @@ class TelegramAuthRequest(StrictModel):
     device_tag: Hex64Str
 
 
+class AppLoginStartRequest(StrictModel):
+    device_tag: Hex64Str
+
+
+class AppLoginStartResponse(BaseModel):
+    code: str
+    start_param: str
+    link: str | None
+    expires_in: int
+
+
+class AppLoginPollRequest(StrictModel):
+    code: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+    device_tag: Hex64Str
+
+
 class RefreshRequest(StrictModel):
     refresh_token: str = Field(min_length=20, max_length=2048)
     device_tag: Hex64Str
