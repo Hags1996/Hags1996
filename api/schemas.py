@@ -61,7 +61,8 @@ class StrictModel(BaseModel):
 # --- Auth ---
 class InviteRedeemRequest(StrictModel):
     token: str = Field(min_length=8, max_length=128)
-    user_id: int = Field(gt=0)
+    # Кто регистрируется — только из подписанного Telegram initData, не из голого числа.
+    init_data: str = Field(min_length=10, max_length=4096)
     full_name: SafeShortStr
     position: SafeShortStr
     device_tag: Hex64Str

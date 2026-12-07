@@ -165,10 +165,11 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials | None = De
 
 @router.post("/invite", response_model=TokenPairResponse, status_code=201)
 async def register_via_invite(body: InviteRedeemRequest):
+    user_id = verify_telegram_init_data(body.init_data, os.getenv("BOT_TOKEN", "").strip())
     now = int(time.time())
     user_dict = await redeem_invite_token(
         body.token,
-        body.user_id,
+        user_id,
         body.full_name,
         body.position,
         new_branch_name=body.new_branch_name,
@@ -177,7 +178,7 @@ async def register_via_invite(body: InviteRedeemRequest):
     )
 
     dev_hash = compute_device_hash(body.device_tag)
-    if not await db.bind_device(body.user_id, dev_hash, now):
+    if not await db.bind_device(user_id, dev_hash, now):
         raise HTTPException(status_code=403, detail="Аккаунт уже привязан к другому телефону.")
 
     user_row = await db.get_user(user_dict["telegram_id"])
