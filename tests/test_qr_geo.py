@@ -247,7 +247,7 @@ def test_migration_v3_to_v4(tmp_path, monkeypatch):
 
     assert (tmp_path / "v3.db.bak-20261201").exists()
     con = sqlite3.connect(path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION == 5
+    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION == 6
     columns = [r[1] for r in con.execute("PRAGMA table_info(attendance)").fetchall()]
     assert columns == ["id", "user_id", "branch", "ts", "date_str", "note", "geo_m", "geo_acc", "geo_note"]
     assert con.execute("SELECT note, geo_m, geo_acc, geo_note FROM attendance").fetchall() == \

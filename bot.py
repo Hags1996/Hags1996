@@ -39,8 +39,23 @@ import geo
 import qr
 import shifts
 from shifts import parse_date, parse_shift, format_date
-from db import ROLE_WORKER, ROLE_MANAGER, ROLE_BRANCH_ADMIN, ROLE_SUPERADMIN, MANAGEMENT_ROLES
-from db import USER_PENDING, USER_ACTIVE, USER_INACTIVE
+from db import (
+    ROLE_WORKER,
+    ROLE_MANAGER,
+    ROLE_BRANCH_ADMIN,
+    ROLE_HR,
+    ROLE_OPS_DIRECTOR,
+    ROLE_OWNER,
+    ROLE_SUPERADMIN,
+    MANAGEMENT_ROLES,
+    USER_PENDING,
+    USER_ACTIVE,
+    USER_INACTIVE,
+)
+from core import DomainError
+from core.onboarding import create_invite_link, redeem_invite_token
+from core.permissions import Permission, can_change_user_status, has_permission
+from core.schedules import checkin_note, get_live_status
 
 # =====================================================================
 # КОНФИГУРАЦИЯ БОТА
@@ -138,6 +153,9 @@ ROLE_NAMES = {
     ROLE_WORKER: "Работник",
     ROLE_MANAGER: "Менеджер",
     ROLE_BRANCH_ADMIN: "Управляющий",
+    ROLE_HR: "Кадровик",
+    ROLE_OPS_DIRECTOR: "Операционный директор",
+    ROLE_OWNER: "Владелец сети",
     ROLE_SUPERADMIN: "Администратор"
 }
 
@@ -181,6 +199,8 @@ class RegistrationState(StatesGroup):
     full_name = State()
     branch = State()
     position = State()
+    invite_name = State()
+    invite_position = State()
 
 class RequestScheduleState(StatesGroup):
     date_str = State()
@@ -203,6 +223,7 @@ class SetPointState(StatesGroup):
 
 ALL_STATES = [
     RegistrationState.full_name, RegistrationState.branch, RegistrationState.position,
+    RegistrationState.invite_name, RegistrationState.invite_position,
     RequestScheduleState.date_str, RequestScheduleState.desired_time,
     EditScheduleState.target_user_id, EditScheduleState.date_str, EditScheduleState.shift_time,
     AdminSetRoleState.target_user_id,
@@ -465,6 +486,9 @@ def get_roles_keyboard(target_user_id: int) -> InlineKeyboardMarkup:
     markup.add(InlineKeyboardButton(text="👷 Работник", callback_data=f"set_role:{target_user_id}:{ROLE_WORKER}"))
     markup.add(InlineKeyboardButton(text="🧑‍💼 Менеджер", callback_data=f"set_role:{target_user_id}:{ROLE_MANAGER}"))
     markup.add(InlineKeyboardButton(text="🏢 Управляющий", callback_data=f"set_role:{target_user_id}:{ROLE_BRANCH_ADMIN}"))
+    markup.add(InlineKeyboardButton(text="💼 Кадровик", callback_data=f"set_role:{target_user_id}:{ROLE_HR}"))
+    markup.add(InlineKeyboardButton(text="📊 Опер. директор", callback_data=f"set_role:{target_user_id}:{ROLE_OPS_DIRECTOR}"))
+    markup.add(InlineKeyboardButton(text="🏛 Владелец сети", callback_data=f"set_role:{target_user_id}:{ROLE_OWNER}"))
     markup.add(InlineKeyboardButton(text="👑 Второй Администратор", callback_data=f"set_role:{target_user_id}:{ROLE_SUPERADMIN}"))
     markup.add(InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_action"))
     return markup
@@ -696,6 +720,18 @@ async def cmd_start(message: telebot.types.Message):
     payload = start_payload(message.text)
     is_checkin = payload.startswith(qr.START_PREFIX)
     user = await db.get_user(message.from_user.id)
+    if payload.startswith("inv_") and not user:
+        token = payload[4:]
+        await bot.set_state(message.from_user.id, RegistrationState.invite_name, message.chat.id)
+        async with bot.retrieve_data(message.from_user.id, message.chat.id) as data:
+            data['invite_token'] = token
+        await bot.send_message(
+            message.chat.id,
+            "🔑 Регистрация по приглашению.\n\nВведите ваше ФИО (например: Иванов Иван):\n\n"
+            "<i>Для отмены введите /cancel</i>",
+            parse_mode="HTML",
+        )
+        return
     if is_checkin and user and user['status'] == USER_ACTIVE:
         await bot.send_message(message.chat.id, QR_SCAN_AGAIN_TEXT,
                                reply_markup=get_main_keyboard(user["role"]))
@@ -737,6 +773,55 @@ def clean_short_text(text) -> str | None:
     if not text or len(text) > MAX_NAME_LEN:
         return None
     return text
+
+
+@bot.message_handler(state=RegistrationState.invite_name)
+async def process_invite_name(message: telebot.types.Message):
+    full_name = clean_short_text(message.text)
+    if not full_name:
+        await bot.send_message(
+            message.chat.id,
+            f"❗️ Введите ФИО текстом, не длиннее {MAX_NAME_LEN} символов.\n\n<i>Для отмены введите /cancel</i>",
+            parse_mode="HTML",
+        )
+        return
+    async with bot.retrieve_data(message.from_user.id, message.chat.id) as data:
+        data['full_name'] = full_name
+    await bot.send_message(
+        message.chat.id,
+        "Введите вашу должность (например: Бариста, Менеджер):\n\n<i>Для отмены введите /cancel</i>",
+        parse_mode="HTML",
+    )
+    await bot.set_state(message.from_user.id, RegistrationState.invite_position, message.chat.id)
+
+
+@bot.message_handler(state=RegistrationState.invite_position)
+async def process_invite_position(message: telebot.types.Message):
+    position = clean_short_text(message.text)
+    if not position:
+        await bot.send_message(
+            message.chat.id,
+            f"❗️ Введите должность текстом, не длиннее {MAX_NAME_LEN} символов.\n\n<i>Для отмены введите /cancel</i>",
+            parse_mode="HTML",
+        )
+        return
+    user_id = message.from_user.id
+    async with bot.retrieve_data(user_id, message.chat.id) as data:
+        token = data.get('invite_token', '')
+        full_name = data.get('full_name', '')
+    await bot.delete_state(user_id, message.chat.id)
+    try:
+        new_user = await redeem_invite_token(token, user_id, full_name, position, now_ts=message.date)
+    except DomainError as exc:
+        await bot.send_message(message.chat.id, f"⛔️ {esc(str(exc))}", reply_markup=ReplyKeyboardRemove())
+        return
+    await bot.send_message(
+        message.chat.id,
+        f"🎉 Вы зарегистрированы!\nФилиал: <b>{esc(new_user['branch'])}</b>\n"
+        f"Роль: <b>{ROLE_NAMES.get(new_user['role'], esc(new_user['role']))}</b>",
+        parse_mode="HTML",
+        reply_markup=get_main_keyboard(new_user['role']),
+    )
 
 
 @bot.message_handler(state=RegistrationState.full_name)
@@ -920,21 +1005,6 @@ async def get_bot_username() -> str:
     return _bot_username
 
 
-def checkin_note(shift_time: str | None, arrived: datetime) -> str:
-    """Пометка к отметке: «опоздание N мин», «вне графика» (выходной или смены нет)
-    или пусто (пришёл вовремя; формат смены не распознан)."""
-    if shift_time is None:
-        return "вне графика"
-    shift = parse_shift(shift_time)
-    if shift == shifts.DAY_OFF:
-        return "вне графика"
-    if shift is None:
-        return ""
-    start = int(shift[:2]) * 60 + int(shift[3:5])  # «09:00 - 18:00» → минуты от полуночи
-    late = arrived.hour * 60 + arrived.minute - start
-    return f"опоздание {late} мин" if late > 0 else ""
-
-
 async def qr_checkin(message: telebot.types.Message, user, payload: str, data: dict):
     """Отметка прихода активного сотрудника по параметру chk_<филиал>_<код>."""
     user_id = message.from_user.id
@@ -945,6 +1015,10 @@ async def qr_checkin(message: telebot.types.Message, user, payload: str, data: d
     parsed = qr.parse_payload(payload)
     branch_by_code = {c: b for b, c in BRANCH_CODES.items()}
     branch = branch_by_code.get(parsed[0]) if parsed else None
+    if branch is None and parsed:
+        dyn = await db.get_branch_by_code(parsed[0])
+        if dyn and dyn['is_active']:
+            branch = dyn['name']
     if branch is None:
         logger.info("qr: код не распознан от %s", uid_tag(user_id))
         await bot.send_message(message.chat.id, QR_BAD_CODE_TEXT)
@@ -1618,7 +1692,9 @@ def can_change_status(viewer, target) -> bool:
     """Себя — нельзя; Администратора может отключить только Администратор."""
     if viewer['telegram_id'] == target['telegram_id']:
         return False
-    return viewer['role'] == ROLE_SUPERADMIN or target['role'] != ROLE_SUPERADMIN
+    if viewer['role'] != ROLE_SUPERADMIN and target['role'] in (ROLE_SUPERADMIN, ROLE_OWNER):
+        return False
+    return can_change_user_status(viewer, target) or viewer['role'] == ROLE_SUPERADMIN
 
 
 def card_keyboard(viewer, target) -> InlineKeyboardMarkup:
@@ -2005,6 +2081,70 @@ async def toggle_bot_pause(message: telebot.types.Message):
         message.chat.id,
         f"Работа бота была {state_desc}. Оповещение: отправлено {sent} / не доставлено {failed}."
     )
+
+@bot.message_handler(commands=['live'])
+async def cmd_live_status(message: telebot.types.Message):
+    """Кто сейчас на смене в филиале (Live Status через core.schedules)."""
+    user = await db.get_user(message.from_user.id)
+    if not user or user['status'] != USER_ACTIVE:
+        await bot.send_message(message.chat.id, NOT_REGISTERED_TEXT)
+        return
+    branch_id = user['branch_id']
+    if branch_id is None:
+        branches = await db.list_branches(active_only=True)
+        if not branches:
+            await bot.send_message(message.chat.id, "Филиалы не настроены.")
+            return
+        branch_id = branches[0]['id']
+    try:
+        live = await get_live_status(user, branch_id, datetime.fromtimestamp(message.date))
+    except DomainError as exc:
+        await bot.send_message(message.chat.id, f"⛔️ {esc(str(exc))}")
+        return
+    c = live['counts']
+    lines = [
+        f"🟢 <b>Сейчас на смене — {esc(live['branch_name'])}</b> ({esc(format_date(live['date_str']))})",
+        f"На точке: <b>{c['on_shift']}</b> · Опаздывают: <b>{c['late']}</b> · Выходной: <b>{c['day_off']}</b>\n",
+    ]
+    for emp in live['employees']:
+        if emp['status'] == 'on_shift':
+            lines.append(f"✅ <b>{esc(emp['full_name'])}</b> ({esc(emp['position'])})")
+        elif emp['status'] == 'late':
+            lines.append(f"⏰ <b>{esc(emp['full_name'])}</b> — опоздание {emp['late_minutes']} мин")
+        elif emp['status'] == 'day_off':
+            lines.append(f"🌴 {esc(emp['full_name'])} — выходной")
+    await send_long(message.chat.id, "\n".join(lines), parse_mode="HTML")
+
+
+@bot.message_handler(commands=['invite'])
+async def cmd_invite_link(message: telebot.types.Message):
+    """Создать 24-часовую ссылку приглашения в филиал (Управляющий / Администратор)."""
+    user = await db.get_user(message.from_user.id)
+    if not user or not (
+        has_permission(user, Permission.CREATE_BRANCH_INVITE)
+        or has_permission(user, Permission.CREATE_ADMIN_INVITE)
+    ):
+        await bot.send_message(message.chat.id, NO_RIGHTS_TEXT)
+        return
+    branch_id = user['branch_id']
+    if branch_id is None:
+        branches = await db.list_branches(active_only=True)
+        branch_id = branches[0]['id'] if branches else None
+    try:
+        inv = await create_invite_link(user, target_role=ROLE_WORKER, branch_id=branch_id, now_ts=message.date)
+    except DomainError as exc:
+        await bot.send_message(message.chat.id, f"⛔️ {esc(str(exc))}")
+        return
+    bot_name = await get_bot_username()
+    link = f"https://t.me/{bot_name}?start=inv_{inv['token']}"
+    await bot.send_message(
+        message.chat.id,
+        f"🔗 <b>Ссылка-приглашение на 24 часа</b>\n\n"
+        f"Для Android-приложения (токен): <code>{esc(inv['token'])}</code>\n"
+        f"Для Telegram-бота: {esc(link)}",
+        parse_mode="HTML",
+    )
+
 
 # =====================================================================
 # ПОСЛЕДНИЕ ОБРАБОТЧИКИ: ВСЁ, ЧТО НЕ ПОДОШЛО ВЫШЕ
