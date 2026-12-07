@@ -1000,6 +1000,80 @@ async def set_bot_paused(paused: bool):
 
 
 # ---------------------------------------------------------------------
+# Системные настройки (system_settings)
+# ---------------------------------------------------------------------
+async def get_setting(key: str) -> str | None:
+    async with _connect() as db:
+        async with db.execute("SELECT value FROM system_settings WHERE key = ?", (key,)) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row else None
+
+
+async def set_setting(key: str, value: str):
+    async with _connect() as db:
+        await db.execute(
+            "INSERT INTO system_settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        await db.commit()
+
+
+async def swap_setting(key: str, value: str) -> str | None:
+    """Атомарно записать value по key и вернуть прежнее значение (или None)."""
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute("SELECT value FROM system_settings WHERE key = ?", (key,)) as cursor:
+                row = await cursor.fetchone()
+            await db.execute(
+                "INSERT INTO system_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+            await db.commit()
+            return row[0] if row else None
+        except BaseException:
+            await db.rollback()
+            raise
+
+
+async def delete_setting(key: str) -> bool:
+    async with _connect() as db:
+        cursor = await db.execute("DELETE FROM system_settings WHERE key = ?", (key,))
+        await db.commit()
+        return cursor.rowcount == 1
+
+
+async def pop_setting(key: str) -> str | None:
+    """Атомарно прочитать и удалить настройку (для одноразовых токенов и отвязки)."""
+    async with _connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute("SELECT value FROM system_settings WHERE key = ?", (key,)) as cursor:
+                row = await cursor.fetchone()
+            if not row:
+                await db.rollback()
+                return None
+            await db.execute("DELETE FROM system_settings WHERE key = ?", (key,))
+            await db.commit()
+            return row[0]
+        except BaseException:
+            await db.rollback()
+            raise
+
+
+async def get_settings_by_prefix(prefix: str) -> list[tuple[str, str]]:
+    """Все пары (key, value), у которых ключ начинается с prefix."""
+    async with _connect() as db:
+        async with db.execute(
+            "SELECT key, value FROM system_settings WHERE substr(key, 1, ?) = ?",
+            (len(prefix), prefix),
+        ) as cursor:
+            return [(r[0], r[1]) for r in await cursor.fetchall()]
+
+
+# ---------------------------------------------------------------------
 # Согласие и телефон для отметок (только HMAC, исходную метку не принимаем)
 # ---------------------------------------------------------------------
 async def has_consent(user_id: int, version: str) -> bool:
@@ -1172,3 +1246,32 @@ async def get_audit_events(event_type: str | None = None, branch_id: int | None 
             (event_type, event_type, branch_id, branch_id, limit),
         ) as cursor:
             return await cursor.fetchall()
+
+
+async def get_branch_attendance_report_data(branch: str, date_from: str, date_to: str):
+    """Три SELECT на филиал: активные сотрудники, график и отметки периода.
+
+    Состав филиала определяется текущими users.branch и users.status.
+    """
+    async with _connect() as connection:
+        connection.row_factory = aiosqlite.Row
+        async with connection.execute(
+            "SELECT telegram_id, full_name FROM users WHERE branch = ? AND status = ? ORDER BY full_name, telegram_id",
+            (branch, USER_ACTIVE),
+        ) as cursor:
+            employees = await cursor.fetchall()
+        async with connection.execute(
+            "SELECT s.user_id, s.date_str, s.shift_time FROM schedules s "
+            "JOIN users u ON u.telegram_id = s.user_id "
+            "WHERE u.branch = ? AND u.status = ? AND s.date_str >= ? AND s.date_str <= ?",
+            (branch, USER_ACTIVE, date_from, date_to),
+        ) as cursor:
+            schedules = await cursor.fetchall()
+        async with connection.execute(
+            "SELECT a.user_id, a.date_str, a.note, a.geo_note FROM attendance a "
+            "JOIN users u ON u.telegram_id = a.user_id "
+            "WHERE u.branch = ? AND u.status = ? AND a.date_str >= ? AND a.date_str <= ?",
+            (branch, USER_ACTIVE, date_from, date_to),
+        ) as cursor:
+            attendance = await cursor.fetchall()
+    return employees, schedules, attendance
