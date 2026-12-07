@@ -9,11 +9,15 @@ import time
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 
 import db
 from api.schemas import (
+    AppLoginPollRequest,
+    AppLoginStartRequest,
+    AppLoginStartResponse,
     InviteRedeemRequest,
     LogoutRequest,
     RefreshRequest,
@@ -22,6 +26,7 @@ from api.schemas import (
     UserDto,
 )
 from core import InviteInvalidError, ValidationDomainError
+from core import app_login
 from core.onboarding import redeem_invite_token
 
 logger = logging.getLogger(__name__)
@@ -183,6 +188,43 @@ async def register_via_invite(body: InviteRedeemRequest):
 
     user_row = await db.get_user(user_dict["telegram_id"])
     return await issue_token_pair(user_row, dev_hash, now_ts=now)
+
+
+@router.post("/login/start", response_model=AppLoginStartResponse, status_code=201)
+async def app_login_start(body: AppLoginStartRequest):
+    """Шаг 1 входа через бота: код и ссылка t.me/<бот>?start=login_<код> (5 минут)."""
+    dev_hash = compute_device_hash(body.device_tag)
+    code = await app_login.start_login(dev_hash)
+    if code is None:
+        raise HTTPException(status_code=429, detail="Слишком много незавершённых входов, попробуйте позже.")
+    start_param = app_login.START_PREFIX + code
+    username = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
+    link = f"https://t.me/{username}?start={start_param}" if username else None
+    return AppLoginStartResponse(code=code, start_param=start_param, link=link, expires_in=app_login.TTL_SECONDS)
+
+
+@router.post(
+    "/login/poll",
+    response_model=TokenPairResponse,
+    responses={202: {"description": "Ещё не подтверждено в боте"}, 410: {"description": "Код недействителен"}},
+)
+async def app_login_poll(body: AppLoginPollRequest):
+    """Шаг 3: приложение опрашивает код. 202 — ждём «✅ Да» в боте, 200 — токены, 410 — начать заново."""
+    dev_hash = compute_device_hash(body.device_tag)
+    result, user_id = await app_login.poll_login(body.code, dev_hash)
+    if result == app_login.PENDING:
+        return JSONResponse(status_code=202, content={"status": "pending"})
+    if result != app_login.OK or user_id is None:
+        raise HTTPException(status_code=410, detail="Код входа недействителен или истёк. Начните вход заново.")
+    user = await db.get_user(user_id)
+    if not user:
+        raise HTTPException(status_code=401, detail="Пользователь не зарегистрирован.")
+    if user["status"] != db.USER_ACTIVE:
+        raise HTTPException(status_code=403, detail="Доступ пользователя неактивен.")
+    now = int(time.time())
+    if not await db.bind_device(user_id, dev_hash, now):
+        raise HTTPException(status_code=403, detail="Вход возможен только с привязанного телефона.")
+    return await issue_token_pair(user, dev_hash, now_ts=now)
 
 
 @router.post("/telegram", response_model=TokenPairResponse)

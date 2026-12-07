@@ -54,7 +54,7 @@ from db import (
     USER_ACTIVE,
     USER_INACTIVE,
 )
-from core import DomainError
+from core import DomainError, app_login
 from core.onboarding import create_invite_link, redeem_invite_token
 from core.permissions import Permission, can_change_user_status, has_permission
 from core.schedules import checkin_note, get_live_status
@@ -738,11 +738,87 @@ def start_payload(text) -> str:
     return parts[1].strip() if len(parts) > 1 else ""
 
 
+# ---------------------------------------------------------------------
+# Вход в мобильное приложение через бота (core/app_login.py)
+# ---------------------------------------------------------------------
+APP_LOGIN_ASK_TEXT = (
+    "📱 <b>Вход в приложение</b>\n\n"
+    "Кто-то входит в приложение под вашим аккаунтом.\n"
+    "Если это вы сейчас входите на своём телефоне — нажмите «✅ Да, это я».\n"
+    "Если нет — нажмите «❌ Это не я», и вход будет отменён.\n\n"
+    "<i>Код действует 5 минут.</i>"
+)
+APP_LOGIN_BAD_LINK_TEXT = "⛔️ Ссылка входа неверная. Начните вход в приложении заново."
+APP_LOGIN_NO_ACCESS_TEXT = (
+    "⛔️ Войти в приложение может только зарегистрированный сотрудник с открытым доступом."
+)
+APP_LOGIN_OK_TEXT = "✅ Вход подтверждён. Вернитесь в приложение."
+APP_LOGIN_CANCELLED_TEXT = "❌ Вход в приложение отменён."
+APP_LOGIN_EXPIRED_TEXT = "⌛️ Код входа истёк. Начните вход в приложении заново."
+APP_LOGIN_TAKEN_TEXT = "⛔️ Этот код входа уже подтвердил другой человек."
+
+
+def get_app_login_keyboard(code: str) -> InlineKeyboardMarkup:
+    markup = InlineKeyboardMarkup()
+    markup.add(
+        InlineKeyboardButton("✅ Да, это я", callback_data=f"alog_ok:{code}"),
+        InlineKeyboardButton("❌ Это не я", callback_data=f"alog_no:{code}"),
+    )
+    return markup
+
+
+async def handle_app_login_start(message: telebot.types.Message, code: str):
+    if not app_login.is_valid_code(code):
+        await bot.send_message(message.chat.id, APP_LOGIN_BAD_LINK_TEXT, parse_mode="HTML")
+        return
+    user = await db.get_user(message.from_user.id)
+    if not user or user["status"] != USER_ACTIVE:
+        await bot.send_message(message.chat.id, APP_LOGIN_NO_ACCESS_TEXT, parse_mode="HTML")
+        return
+    await bot.send_message(message.chat.id, APP_LOGIN_ASK_TEXT, parse_mode="HTML",
+                           reply_markup=get_app_login_keyboard(code))
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith(('alog_ok:', 'alog_no:')))
+async def process_app_login(call: telebot.types.CallbackQuery):
+    """Пользователь подтверждает или отменяет вход в приложение со своего Telegram."""
+    parsed = parse_callback(call.data, rf"(alog_ok|alog_no):({app_login.CODE_PATTERN})")
+    if not parsed:
+        await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
+        return
+    action, code = parsed
+    user = await db.get_user(call.from_user.id)
+    if not user or user["status"] != USER_ACTIVE:
+        await bot.answer_callback_query(call.id, NO_RIGHTS_TEXT, show_alert=True)
+        await _remove_buttons(call)
+        return
+    await _remove_buttons(call)
+    if action == "alog_no":
+        await app_login.cancel_login(code)
+        await bot.answer_callback_query(call.id, "Вход отменён")
+        await bot.send_message(call.message.chat.id, APP_LOGIN_CANCELLED_TEXT, parse_mode="HTML")
+        logger.info("Вход в приложение отменён: %s", uid_tag(call.from_user.id))
+        return
+    result = await app_login.confirm_login(code, call.from_user.id)
+    if result == app_login.OK:
+        await bot.answer_callback_query(call.id, "Готово")
+        await bot.send_message(call.message.chat.id, APP_LOGIN_OK_TEXT, parse_mode="HTML")
+        logger.info("Вход в приложение подтверждён: %s", uid_tag(call.from_user.id))
+    elif result == app_login.TAKEN:
+        await bot.answer_callback_query(call.id, APP_LOGIN_TAKEN_TEXT, show_alert=True)
+    else:
+        await bot.answer_callback_query(call.id, "Код истёк")
+        await bot.send_message(call.message.chat.id, APP_LOGIN_EXPIRED_TEXT, parse_mode="HTML")
+
+
 @bot.message_handler(commands=['start'])
 async def cmd_start(message: telebot.types.Message):
     payload = start_payload(message.text)
     if payload.startswith(point_screen.SCREEN_START_PREFIX):
         await point_screen.handle_bind_start(message, payload)
+        return
+    if payload.startswith(app_login.START_PREFIX):
+        await handle_app_login_start(message, payload[len(app_login.START_PREFIX):])
         return
     is_checkin = payload.startswith(qr.START_PREFIX)
     user = await db.get_user(message.from_user.id)
