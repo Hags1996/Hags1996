@@ -252,6 +252,36 @@ def test_invite_links_24h_boundary_and_branch_admin_onboarding(env_db):
 # ---------------------------------------------------------------------
 # 5. Live Status, комментарии, @упоминания, штатка, автотабель, аналитика ФОТ
 # ---------------------------------------------------------------------
+def test_invite_does_not_overwrite_registered_user(env_db):
+    """Приглашение не меняет роль, статус и филиал уже зарегистрированного; попытка не тратит ссылку."""
+    badmin = run(db.get_user(401))
+    base_ts = 1_700_000_000
+    inv = run(create_invite_link(badmin, db.ROLE_WORKER, now_ts=base_ts))
+    run(db.add_user(9911, "Уволенный Тест", "Абая", "Бариста", db.ROLE_WORKER, db.USER_INACTIVE))
+
+    def uses():
+        with sqlite3.connect(db.DB_FILE) as con:
+            return con.execute("SELECT uses_count FROM invite_links WHERE id = ?", (inv["id"],)).fetchone()[0]
+
+    before = dict(run(db.get_user(ADMIN_ID)))
+    with pytest.raises(ConflictError):
+        run(redeem_invite_token(inv["token"], ADMIN_ID, "Тестов Тест", "Бариста", now_ts=base_ts + 10))
+    after = dict(run(db.get_user(ADMIN_ID)))
+    assert after == before
+    assert after["role"] == db.ROLE_SUPERADMIN
+    assert uses() == 0
+
+    with pytest.raises(ConflictError):
+        run(redeem_invite_token(inv["token"], 9911, "Уволенный Тест", "Бариста", now_ts=base_ts + 20))
+    assert run(db.get_user(9911))["status"] == db.USER_INACTIVE
+    assert uses() == 0
+
+    reg = run(redeem_invite_token(inv["token"], 9912, "Новичков Тест", "Бариста", now_ts=base_ts + 30))
+    assert reg["role"] == db.ROLE_WORKER
+    assert run(db.get_user(9912))["status"] == db.USER_ACTIVE
+    assert uses() == 1
+
+
 def test_live_status_worker_visibility_vs_manager(env_db):
     abaya_id = env_db["abaya"]["id"]
     today_s = FIXED_TODAY.isoformat()

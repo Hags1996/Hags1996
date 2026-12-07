@@ -139,6 +139,13 @@ async def redeem_invite_token(
                 await conn.rollback()
                 raise InviteInvalidError("Лимит использований ссылки исчерпан.")
 
+            # Уже зарегистрированного (в том числе неактивного) не перезаписываем:
+            # иначе ссылка вернула бы доступ уволенному или сменила роль руководителю.
+            async with conn.execute("SELECT status FROM users WHERE telegram_id = ?", (user_id,)) as ucur:
+                if await ucur.fetchone() is not None:
+                    await conn.rollback()
+                    raise ConflictError("Вы уже зарегистрированы. Приглашение не нужно.")
+
             cursor = await conn.execute(
                 "UPDATE invite_links SET uses_count = uses_count + 1 "
                 "WHERE id = ? AND revoked = 0 AND expires_at > ? AND (max_uses IS NULL OR uses_count < max_uses)",
@@ -181,7 +188,7 @@ async def redeem_invite_token(
                 branch_name = bname
 
             await conn.execute(
-                "INSERT OR REPLACE INTO users "
+                "INSERT INTO users "
                 "(telegram_id, full_name, branch, position, role, status, branch_id, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
