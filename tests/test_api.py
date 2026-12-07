@@ -79,7 +79,7 @@ def test_invite_auth_refresh_rotation_device_binding_and_logout(api_client):
         "/api/v1/auth/invite",
         json={
             "token": token,
-            "user_id": 1001,
+            "init_data": make_tg_init_data(1001),
             "full_name": "Алибек Тест",
             "position": "Бариста",
             "device_tag": DEV_A,
@@ -301,3 +301,44 @@ def test_end_to_end_branch_rbac_qr_hr_analytics_and_etag(api_client):
     # Неактивный пользователь получает 403 на любом эндпоинте
     assert api_client.post("/api/v1/users/201/status", headers=boss_hdrs, json={"active": False}).status_code == 200
     assert api_client.get("/api/v1/calendar/me", headers=w_hdrs).status_code == 403
+
+
+def test_invite_requires_signed_telegram_identity(api_client):
+    """Регистрация по приглашению не верит голому user_id: нужен подписанный initData."""
+    admin_hdrs = auth_headers(ADMIN_ID, db.ROLE_SUPERADMIN)
+    branches = api_client.get("/api/v1/branches", headers=admin_hdrs).json()["branches"]
+    abaya_id = next(b["id"] for b in branches if b["name"] == "Абая")
+    token = api_client.post(
+        "/api/v1/invites",
+        headers=admin_hdrs,
+        json={"target_role": "worker", "branch_id": abaya_id, "ttl_seconds": 86400, "max_uses": 1},
+    ).json()["token"]
+    base = {"token": token, "full_name": "Тестов Тест", "position": "Бариста", "device_tag": DEV_A}
+
+    def uses():
+        with sqlite3.connect(db.DB_FILE) as con:
+            return con.execute("SELECT uses_count FROM invite_links").fetchone()[0]
+
+    # Старый формат с голым user_id больше не принимается
+    assert api_client.post("/api/v1/auth/invite", json={**base, "user_id": 2002}).status_code == 422
+    # Подпись другим ключом (подделка) -> 401
+    forged = make_tg_init_data(2002, bot_token="999:FAKE")
+    assert api_client.post("/api/v1/auth/invite", json={**base, "init_data": forged}).status_code == 401
+    # Просроченный initData -> 401
+    old = make_tg_init_data(2002, auth_date=int(time.time()) - 2 * 86_400)
+    assert api_client.post("/api/v1/auth/invite", json={**base, "init_data": old}).status_code == 401
+    # Подменить user внутри подписанных данных нельзя -> 401
+    tampered = make_tg_init_data(2002).replace("%22id%22%3A2002", "%22id%22%3A2003")
+    assert tampered != make_tg_init_data(2002)
+    assert api_client.post("/api/v1/auth/invite", json={**base, "init_data": tampered}).status_code == 401
+    assert uses() == 0
+    with sqlite3.connect(db.DB_FILE) as con:
+        assert con.execute("SELECT COUNT(*) FROM users WHERE telegram_id IN (2002, 2003)").fetchone()[0] == 0
+
+    # Настоящая подпись -> регистрируется именно тот, кто подписан
+    ok = api_client.post("/api/v1/auth/invite", json={**base, "init_data": make_tg_init_data(2002)})
+    assert ok.status_code == 201
+    assert ok.json()["user"]["telegram_id"] == 2002
+    with sqlite3.connect(db.DB_FILE) as con:
+        assert con.execute("SELECT role FROM users WHERE telegram_id = 2002").fetchone()[0] == "worker"
+    assert uses() == 1
