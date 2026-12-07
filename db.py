@@ -1,7 +1,10 @@
-"""Работа с базой данных SQLite (aiosqlite). Весь SQL бота живёт здесь."""
+"""Работа с базой данных SQLite (aiosqlite). Весь SQL бота и API живёт здесь."""
 import asyncio
+from contextlib import asynccontextmanager
+import hashlib
 import logging
 import os
+import re
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -31,8 +34,20 @@ DB_FILE = _resolve_db_file(os.getenv("DB_FILE"))
 ROLE_WORKER = "worker"
 ROLE_MANAGER = "manager"
 ROLE_BRANCH_ADMIN = "branch_admin"
+ROLE_HR = "hr"
+ROLE_OPS_DIRECTOR = "ops_director"
+ROLE_OWNER = "owner"
 ROLE_SUPERADMIN = "superadmin"
 
+ALL_ROLES = (
+    ROLE_WORKER,
+    ROLE_MANAGER,
+    ROLE_BRANCH_ADMIN,
+    ROLE_HR,
+    ROLE_OPS_DIRECTOR,
+    ROLE_OWNER,
+    ROLE_SUPERADMIN,
+)
 MANAGEMENT_ROLES = (ROLE_MANAGER, ROLE_BRANCH_ADMIN, ROLE_SUPERADMIN)
 
 # Значения schedule_requests.status
@@ -49,7 +64,22 @@ USER_INACTIVE = "inactive"  # уволен / отклонён: доступ за
 # Филиал первого Администратора: ему филиал не важен, он выбирает его кнопками
 NO_BRANCH = "—"
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
+
+_DEFAULT_BRANCH_SLUGS = {
+    "Гагарина": "gagarina",
+    "Абая": "abaya",
+}
+
+_CYR_TO_LAT = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    "ә": "a", "ғ": "g", "қ": "q", "ң": "n", "ө": "o", "ұ": "u", "ү": "u",
+    "һ": "h", "і": "i",
+}
 
 _UPSERT_SHIFT_SQL = (
     "INSERT INTO schedules (user_id, date_str, shift_time) VALUES (?, ?, ?) "
@@ -57,8 +87,38 @@ _UPSERT_SHIFT_SQL = (
 )
 
 
+def _slugify_branch(name: str, existing_codes: set[str] | None = None) -> str:
+    """Преобразует название филиала в уникальный код [a-z0-9]{1,20} для QR и URL."""
+    if name in _DEFAULT_BRANCH_SLUGS and (existing_codes is None or _DEFAULT_BRANCH_SLUGS[name] not in existing_codes):
+        return _DEFAULT_BRANCH_SLUGS[name]
+    raw = "".join(_CYR_TO_LAT.get(ch, ch) for ch in name.lower())
+    base = re.sub(r"[^a-z0-9]", "", raw)[:16]
+    if not base:
+        base = "b" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+    code = base
+    n = 1
+    existing = existing_codes or set()
+    while code in existing:
+        suffix = str(n)
+        code = base[: max(1, 20 - len(suffix))] + suffix
+        n += 1
+    return code
+
+
 def _connect():
     return aiosqlite.connect(DB_FILE)
+
+
+@asynccontextmanager
+async def open_db(foreign_keys: bool = True, row_factory=aiosqlite.Row):
+    """Открыть соединение SQLite с оптимальными PRAGMA для конкурентной работы."""
+    async with _connect() as conn:
+        await conn.execute("PRAGMA busy_timeout = 5000")
+        await conn.execute("PRAGMA synchronous = NORMAL")
+        await conn.execute(f"PRAGMA foreign_keys = {'ON' if foreign_keys else 'OFF'}")
+        if row_factory is not None:
+            conn.row_factory = row_factory
+        yield conn
 
 
 async def init_db(first_superadmin_id: int, today: date | None = None):
@@ -69,6 +129,9 @@ async def init_db(first_superadmin_id: int, today: date | None = None):
     today = today or shifts._today()
     await _backup_before_migration(today)
     async with _connect() as db:
+        await db.execute("PRAGMA busy_timeout = 5000")
+        await db.execute("PRAGMA journal_mode = WAL")
+        await db.execute("PRAGMA synchronous = NORMAL")
         await db.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 telegram_id INTEGER PRIMARY KEY,
@@ -259,6 +322,255 @@ async def _migrate(db, today: date):
         """)
         await db.execute("PRAGMA user_version = 5")
 
+    if version < 6:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS branches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL UNIQUE,
+                address TEXT NOT NULL DEFAULT '',
+                info_json TEXT NOT NULL DEFAULT '{}',
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        for b_name, b_code in _DEFAULT_BRANCH_SLUGS.items():
+            await db.execute(
+                "INSERT OR IGNORE INTO branches (code, name, is_active, created_at) VALUES (?, ?, 1, 0)",
+                (b_code, b_name),
+            )
+        async with db.execute("SELECT code FROM branches") as cursor:
+            existing_codes = {r[0] for r in await cursor.fetchall()}
+        async with db.execute(
+            "SELECT DISTINCT branch FROM users WHERE branch != '' AND branch != ?",
+            (NO_BRANCH,),
+        ) as cursor:
+            user_branches = [r[0] for r in await cursor.fetchall()]
+        for b_name in user_branches:
+            async with db.execute("SELECT 1 FROM branches WHERE name = ?", (b_name,)) as c2:
+                if await c2.fetchone() is None:
+                    code = _slugify_branch(b_name, existing_codes)
+                    existing_codes.add(code)
+                    await db.execute(
+                        "INSERT OR IGNORE INTO branches (code, name, is_active, created_at) VALUES (?, ?, 1, 0)",
+                        (code, b_name),
+                    )
+
+        async with db.execute("PRAGMA table_info(users)") as cursor:
+            user_cols = {row[1] for row in await cursor.fetchall()}
+        if "branch_id" not in user_cols:
+            await db.execute("ALTER TABLE users ADD COLUMN branch_id INTEGER")
+        if "created_at" not in user_cols:
+            await db.execute("ALTER TABLE users ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+        await db.execute(
+            "UPDATE users SET branch_id = (SELECT id FROM branches WHERE branches.name = users.branch) "
+            "WHERE branch_id IS NULL AND branch != '' AND branch != ?",
+            (NO_BRANCH,),
+        )
+
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS invite_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token_hash TEXT NOT NULL UNIQUE,
+                target_role TEXT NOT NULL,
+                branch_id INTEGER,
+                created_by INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                max_uses INTEGER,
+                uses_count INTEGER NOT NULL DEFAULT 0,
+                revoked INTEGER NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY(branch_id) REFERENCES branches(id),
+                FOREIGN KEY(created_by) REFERENCES users(telegram_id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS comments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                branch_id INTEGER NOT NULL,
+                author_id INTEGER NOT NULL,
+                target_date TEXT NOT NULL,
+                shift_id INTEGER,
+                body TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY(branch_id) REFERENCES branches(id),
+                FOREIGN KEY(author_id) REFERENCES users(telegram_id),
+                FOREIGN KEY(shift_id) REFERENCES schedules(id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS comment_mentions (
+                comment_id INTEGER NOT NULL,
+                mentioned_user_id INTEGER NOT NULL,
+                PRIMARY KEY(comment_id, mentioned_user_id),
+                FOREIGN KEY(comment_id) REFERENCES comments(id) ON DELETE CASCADE,
+                FOREIGN KEY(mentioned_user_id) REFERENCES users(telegram_id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS colleague_links (
+                user_id INTEGER NOT NULL,
+                colleague_id INTEGER NOT NULL,
+                branch_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY(user_id, colleague_id),
+                FOREIGN KEY(user_id) REFERENCES users(telegram_id),
+                FOREIGN KEY(colleague_id) REFERENCES users(telegram_id),
+                FOREIGN KEY(branch_id) REFERENCES branches(id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS manager_team_links (
+                manager_id INTEGER NOT NULL,
+                worker_id INTEGER NOT NULL,
+                branch_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY(manager_id, worker_id),
+                FOREIGN KEY(manager_id) REFERENCES users(telegram_id),
+                FOREIGN KEY(worker_id) REFERENCES users(telegram_id),
+                FOREIGN KEY(branch_id) REFERENCES branches(id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS staffing_rates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                salary_type TEXT NOT NULL CHECK(salary_type IN ('hourly', 'per_shift', 'fixed_plus_bonus')),
+                base_rate INTEGER NOT NULL CHECK(base_rate >= 0),
+                bonus_percent_bp INTEGER NOT NULL DEFAULT 0 CHECK(bonus_percent_bp >= 0 AND bonus_percent_bp <= 10000),
+                effective_from TEXT NOT NULL,
+                updated_by INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(telegram_id),
+                FOREIGN KEY(updated_by) REFERENCES users(telegram_id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS sales_plans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                branch_id INTEGER NOT NULL,
+                period_month TEXT NOT NULL,
+                target_amount INTEGER NOT NULL CHECK(target_amount >= 0),
+                actual_amount INTEGER NOT NULL DEFAULT 0 CHECK(actual_amount >= 0),
+                updated_at INTEGER NOT NULL,
+                UNIQUE(user_id, period_month),
+                FOREIGN KEY(user_id) REFERENCES users(telegram_id),
+                FOREIGN KEY(branch_id) REFERENCES branches(id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS branch_revenue_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                branch_id INTEGER NOT NULL,
+                date_str TEXT NOT NULL,
+                hour_slot INTEGER,
+                revenue_amount INTEGER NOT NULL CHECK(revenue_amount >= 0),
+                recorded_at INTEGER NOT NULL,
+                FOREIGN KEY(branch_id) REFERENCES branches(id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS timesheets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                branch_id INTEGER NOT NULL,
+                date_str TEXT NOT NULL,
+                planned_minutes INTEGER NOT NULL DEFAULT 0 CHECK(planned_minutes >= 0),
+                actual_minutes INTEGER NOT NULL DEFAULT 0 CHECK(actual_minutes >= 0),
+                late_minutes INTEGER NOT NULL DEFAULT 0 CHECK(late_minutes >= 0),
+                status TEXT NOT NULL DEFAULT 'auto' CHECK(status IN ('auto', 'verified', 'adjusted')),
+                verified_by INTEGER,
+                accrued_pay INTEGER NOT NULL DEFAULT 0 CHECK(accrued_pay >= 0),
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(user_id, date_str),
+                FOREIGN KEY(user_id) REFERENCES users(telegram_id),
+                FOREIGN KEY(branch_id) REFERENCES branches(id),
+                FOREIGN KEY(verified_by) REFERENCES users(telegram_id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_efficiency (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                week_start TEXT NOT NULL,
+                branch_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                score REAL NOT NULL DEFAULT 0,
+                rank INTEGER NOT NULL DEFAULT 0,
+                is_top1_bonus INTEGER NOT NULL DEFAULT 0,
+                bonus_amount INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(week_start, branch_id, user_id),
+                FOREIGN KEY(branch_id) REFERENCES branches(id),
+                FOREIGN KEY(user_id) REFERENCES users(telegram_id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS knowledge_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL CHECK(category IN (
+                    'about_app', 'branch_info', 'chain_history',
+                    'menu', 'processes', 'vacancies', 'checklist'
+                )),
+                branch_id INTEGER,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                order_index INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                FOREIGN KEY(branch_id) REFERENCES branches(id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS checklist_completions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                date_str TEXT NOT NULL,
+                completed_at INTEGER NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                UNIQUE(item_id, user_id, date_str),
+                FOREIGN KEY(item_id) REFERENCES knowledge_items(id),
+                FOREIGN KEY(user_id) REFERENCES users(telegram_id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS audit_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                actor_id INTEGER,
+                branch_id INTEGER,
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                created_at INTEGER NOT NULL
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS refresh_tokens (
+                jti TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                dev_hash TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(telegram_id)
+            )
+        """)
+
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_users_branch_id ON users(branch_id, status)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_schedules_date_user ON schedules(date_str, user_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_attendance_date_branch ON attendance(date_str, branch)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_invite_links_branch ON invite_links(branch_id, revoked)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_comments_branch_date ON comments(branch_id, target_date, created_at)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_comment_mentions_user ON comment_mentions(mentioned_user_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_staffing_rates_user_eff ON staffing_rates(user_id, effective_from DESC, id DESC)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_sales_plans_branch_month ON sales_plans(branch_id, period_month)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_revenue_branch_date_hour ON branch_revenue_logs(branch_id, date_str, hour_slot)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_timesheets_branch_date ON timesheets(branch_id, date_str)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_weekly_eff_week_branch ON weekly_efficiency(week_start, branch_id, rank)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_knowledge_cat_branch ON knowledge_items(category, branch_id, is_active, order_index)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_audit_events_type_created ON audit_events(event_type, created_at)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens(user_id, revoked)")
+        await db.execute("PRAGMA user_version = 6")
+
 
 # ---------------------------------------------------------------------
 # Пользователи
@@ -271,12 +583,19 @@ async def get_user(telegram_id: int):
 
 
 async def add_user(telegram_id: int, full_name: str, branch: str, position: str,
-                   role: str = ROLE_WORKER, status: str = USER_ACTIVE):
+                   role: str = ROLE_WORKER, status: str = USER_ACTIVE,
+                   branch_id: int | None = None, created_at: int = 0):
     async with _connect() as db:
+        await db.execute("PRAGMA busy_timeout = 5000")
+        if branch_id is None and branch and branch != NO_BRANCH:
+            async with db.execute("SELECT id FROM branches WHERE name = ?", (branch,)) as cur:
+                row = await cur.fetchone()
+                if row:
+                    branch_id = row[0]
         await db.execute(
-            "INSERT OR REPLACE INTO users (telegram_id, full_name, branch, position, role, status) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (telegram_id, full_name, branch, position, role, status)
+            "INSERT OR REPLACE INTO users (telegram_id, full_name, branch, position, role, status, branch_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (telegram_id, full_name, branch, position, role, status, branch_id, created_at)
         )
         await db.commit()
 
@@ -345,7 +664,17 @@ async def activate_user(telegram_id: int) -> bool:
 
 async def set_user_branch(telegram_id: int, branch: str) -> bool:
     async with _connect() as db:
-        cursor = await db.execute("UPDATE users SET branch = ? WHERE telegram_id = ?", (branch, telegram_id))
+        await db.execute("PRAGMA busy_timeout = 5000")
+        branch_id = None
+        if branch and branch != NO_BRANCH:
+            async with db.execute("SELECT id FROM branches WHERE name = ?", (branch,)) as cur:
+                row = await cur.fetchone()
+                if row:
+                    branch_id = row[0]
+        cursor = await db.execute(
+            "UPDATE users SET branch = ?, branch_id = ? WHERE telegram_id = ?",
+            (branch, branch_id, telegram_id),
+        )
         await db.commit()
         return cursor.rowcount == 1
 
@@ -810,6 +1139,113 @@ async def unbind_device(user_id: int):
             "UPDATE user_devices SET dev_hash = '', bound_at = 0 WHERE user_id = ?", (user_id,)
         )
         await db.commit()
+
+
+# ---------------------------------------------------------------------
+# Филиалы и системные события (SCHEMA_VERSION >= 6)
+# ---------------------------------------------------------------------
+async def list_branches(active_only: bool = True):
+    async with open_db() as db:
+        sql = "SELECT * FROM branches"
+        params = ()
+        if active_only:
+            sql += " WHERE is_active = 1"
+        sql += " ORDER BY id"
+        async with db.execute(sql, params) as cursor:
+            return await cursor.fetchall()
+
+
+async def get_branch(branch_id: int):
+    async with open_db() as db:
+        async with db.execute("SELECT * FROM branches WHERE id = ?", (branch_id,)) as cursor:
+            return await cursor.fetchone()
+
+
+async def get_branch_by_name(name: str):
+    async with open_db() as db:
+        async with db.execute("SELECT * FROM branches WHERE name = ?", (name,)) as cursor:
+            return await cursor.fetchone()
+
+
+async def get_branch_by_code(code: str):
+    async with open_db() as db:
+        async with db.execute("SELECT * FROM branches WHERE code = ?", (code,)) as cursor:
+            return await cursor.fetchone()
+
+
+async def create_branch(name: str, code: str | None = None, address: str = "",
+                        info_json: str = "{}", created_at: int = 0) -> int:
+    clean_name = name.strip()
+    async with open_db() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute("SELECT code FROM branches") as cur:
+                existing_codes = {r[0] for r in await cur.fetchall()}
+            if code is None:
+                code = _slugify_branch(clean_name, existing_codes)
+            cursor = await db.execute(
+                "INSERT INTO branches (code, name, address, info_json, is_active, created_at) "
+                "VALUES (?, ?, ?, ?, 1, ?)",
+                (code, clean_name, address.strip(), info_json, created_at),
+            )
+            branch_id = cursor.lastrowid
+            await db.commit()
+            return branch_id
+        except BaseException:
+            await db.rollback()
+            raise
+
+
+async def update_branch(branch_id: int, name: str | None = None, address: str | None = None,
+                        info_json: str | None = None, is_active: int | None = None) -> bool:
+    async with open_db() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute("SELECT * FROM branches WHERE id = ?", (branch_id,)) as cur:
+                row = await cur.fetchone()
+            if not row:
+                await db.rollback()
+                return False
+            new_name = name.strip() if name is not None else row["name"]
+            new_addr = address.strip() if address is not None else row["address"]
+            new_info = info_json if info_json is not None else row["info_json"]
+            new_active = is_active if is_active is not None else row["is_active"]
+            await db.execute(
+                "UPDATE branches SET name = ?, address = ?, info_json = ?, is_active = ? WHERE id = ?",
+                (new_name, new_addr, new_info, new_active, branch_id),
+            )
+            if name is not None and new_name != row["name"]:
+                await db.execute("UPDATE users SET branch = ? WHERE branch_id = ?", (new_name, branch_id))
+                await db.execute("UPDATE attendance SET branch = ? WHERE branch = ?", (new_name, row["name"]))
+                await db.execute("UPDATE branch_points SET branch = ? WHERE branch = ?", (new_name, row["name"]))
+            await db.commit()
+            return True
+        except BaseException:
+            await db.rollback()
+            raise
+
+
+async def log_audit_event(event_type: str, actor_id: int | None, branch_id: int | None,
+                          payload_json: str, created_at: int) -> int:
+    async with open_db() as db:
+        cursor = await db.execute(
+            "INSERT INTO audit_events (event_type, actor_id, branch_id, payload_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (event_type, actor_id, branch_id, payload_json, created_at),
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def get_audit_events(event_type: str | None = None, branch_id: int | None = None, limit: int = 100):
+    async with open_db() as db:
+        async with db.execute(
+            "SELECT * FROM audit_events "
+            "WHERE (? IS NULL OR event_type = ?) AND (? IS NULL OR branch_id = ?) "
+            "ORDER BY id DESC LIMIT ?",
+            (event_type, event_type, branch_id, branch_id, limit),
+        ) as cursor:
+            return await cursor.fetchall()
 
 
 async def get_branch_attendance_report_data(branch: str, date_from: str, date_to: str):

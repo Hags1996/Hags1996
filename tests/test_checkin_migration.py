@@ -24,7 +24,7 @@ def test_migration_v4_to_v5():
         """)
     run(db.init_db(0, today=date(2026, 12, 1)))
     with sqlite3.connect(db.DB_FILE) as con:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
         assert con.execute("SELECT ts, geo_m FROM attendance").fetchall() == [(123, 10)]
         assert [r[1] for r in con.execute("PRAGMA table_info(user_devices)")] == [
             "user_id", "dev_hash", "bound_at"]

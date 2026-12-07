@@ -4,3 +4,7 @@ aiosqlite==0.22.1
 python-dotenv==1.2.4
 qrcode==8.2
 pypng==0.20220715.0
+fastapi==0.165.2
+uvicorn==0.56.0
+pydantic==2.14.4
+PyJWT==2.15.1
