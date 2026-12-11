@@ -210,3 +210,34 @@ def test_calendar_period_without_management_gets_one_honest_answer(tg, monkeypat
     replies = calendar_message(tg, ADMIN_ID, req(days[0], "10:00 - 19:00", e=days[1]))   # свою заявку не получает
     to_self = tg.texts_to(replies, ADMIN_ID)
     assert len(to_self) == 1 and "доставить руководству сейчас не удалось 2 из 2" in to_self[0]
+
+
+# --- первый экран приложения (демо, урок 11.12) ---
+
+def app_urls(replies, chat_id):
+    """Адреса кнопки «📱 Приложение» во всех клавиатурах ответа (разметка — JSON с \\u-кодами)."""
+    urls = []
+    for k in keyboards_to(replies, chat_id):
+        if not k:
+            continue
+        for row in json.loads(k).get("keyboard", []):
+            for b in row:
+                if isinstance(b, dict) and b.get("text") == B.BTN_APP:
+                    urls.append(b["web_app"]["url"])
+    return urls
+
+
+def test_app_button_carries_only_dates_and_codes(tg, monkeypatch):
+    monkeypatch.setattr(B, "WEBAPP_URL", URL)
+    run(db.set_shift(ADMIN_ID, FIXED_TODAY.isoformat(), "09:00 - 18:00"))
+    urls = app_urls(tg.send(ADMIN_ID, "/start"), ADMIN_ID)
+    assert urls
+    url = urls[-1]
+    assert url.startswith(URL + "app.html?t=")
+    assert f"{FIXED_TODAY:%Y%m%d}:09001800" in url
+    assert str(ADMIN_ID) not in url
+
+
+def test_no_app_button_without_url(tg, monkeypatch):
+    monkeypatch.setattr(B, "WEBAPP_URL", "")
+    assert not app_urls(tg.send(ADMIN_ID, "/start"), ADMIN_ID)

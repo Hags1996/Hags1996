@@ -190,6 +190,7 @@ BTN_BROADCAST = "📢 Глобальная рассылка"
 BTN_PAUSE = "⏸ Приостановить/Запустить бота"
 BTN_CALENDAR = "🗓 Календарь"
 BTN_CHECKIN = "📷 Отметиться"
+BTN_APP = "📱 Приложение (демо)"
 MENU_TEXTS = {
     BTN_MY_SCHEDULE, BTN_REQUEST, BTN_PROFILE, BTN_BRANCH_SCHEDULE, BTN_REQUESTS,
     BTN_ATTENDANCE, BTN_EDIT_SCHEDULE, BTN_STAFF, BTN_SET_ROLE, BTN_BROADCAST, BTN_PAUSE, BTN_CHECKIN,
@@ -448,6 +449,9 @@ def get_main_keyboard(role: str, calendar_url: str | None = None) -> ReplyKeyboa
     if WEBAPP_URL:
         markup.add(KeyboardButton(BTN_CHECKIN, web_app=WebAppInfo(urljoin(WEBAPP_URL, "checkin.html"))))
     if calendar_url:
+        # Первый экран приложения (демо, урок 11.12): те же даты и время смен, что у календаря, — без имён и ID.
+        app_url = urljoin(WEBAPP_URL, "app.html") + "?" + urlsplit(calendar_url).query
+        markup.add(KeyboardButton(BTN_APP, web_app=WebAppInfo(app_url)))
         markup.add(KeyboardButton(BTN_CALENDAR, web_app=WebAppInfo(calendar_url)))
     markup.add(KeyboardButton(BTN_MY_SCHEDULE))
     markup.add(KeyboardButton(BTN_REQUEST))
