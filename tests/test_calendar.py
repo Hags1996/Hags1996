@@ -1,5 +1,6 @@
 """Календарь (мини-приложение): ссылка со сменами, разбор ответа, запрос из календаря."""
 import json
+from pathlib import Path
 from datetime import date, timedelta
 
 import bot as B
@@ -241,3 +242,11 @@ def test_app_button_carries_only_dates_and_codes(tg, monkeypatch):
 def test_no_app_button_without_url(tg, monkeypatch):
     monkeypatch.setattr(B, "WEBAPP_URL", "")
     assert not app_urls(tg.send(ADMIN_ID, "/start"), ADMIN_ID)
+
+
+def test_app_page_uses_real_checkin_and_sends_nothing():
+    """Экран приложения сам ничего не записывает и никуда не отправляет: отметка — только через checkin.html."""
+    page = (Path(__file__).resolve().parent.parent / "webapp" / "app.html").read_text(encoding="utf-8")
+    assert "location.href = 'checkin.html' + location.hash" in page
+    for forbidden in ("fetch(", "XMLHttpRequest", "sendData", "sendBeacon", "initDataUnsafe"):
+        assert forbidden not in page, forbidden

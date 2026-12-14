@@ -1,33 +1,68 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
+  <!-- Экран приложения, версия 2: макет и спецификация ученика 14.12 (сделаны его ИИ).
+       Смены — настоящие: бот кладёт в ссылку только даты и время (?t=ГГГГММДД&s=ГГГГММДД:09001800,…;
+       X — выходной, U — время записано по-старому). Имён, ролей и ID в ссылке нет.
+       «Кто на смене», «Опоздания», «Табель» — пример с выдуманными людьми. -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Смена+ — Приложение для персонала общепита</title>
-  <!-- Первый экран приложения: макет ученика 11.12 (сделан его ИИ). Всё, кроме смен на 5 дней, — выдуманные данные. -->
+  <title>Учёт смен и расписание</title>
+  <!-- Подключение Tailwind CSS -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Подключение шрифта Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
   <script>
     tailwind.config = {
-      darkMode: 'class',
       theme: {
         extend: {
           fontFamily: {
-            sans: ['Inter', 'sans-serif'],
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              blue: '#0066FF',
+              blueDark: '#0052CC',
+              yellow: '#FFD600',
+              green: '#16A34A',
+              orange: '#EA580C',
+              red: '#DC2626',
+              bg: '#F5F6F8',
+              heroStart: '#111827',
+              heroEnd: '#1F2937',
+            },
           },
           boxShadow: {
-            'phone': '0 25px 60px -15px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.08)',
-            'phone-dark': '0 25px 60px -15px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.12)',
-          }
-        }
-      }
-    }
+            card: '0 0 0 1px #E5E7EB',
+            cardHover: '0 0 0 1px #CBD5E1',
+            device: '0 25px 70px -15px rgba(11, 17, 32, 0.28)',
+          },
+        },
+      },
+    };
   </script>
+
   <style>
-    /* Плавная прокрутка и скрытие полосы прокрутки внутри экрана телефона */
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #E9EEF5;
+      color: #111827;
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Скрытие полос прокрутки при сохранении скролла */
     .no-scrollbar::-webkit-scrollbar {
       display: none;
     }
@@ -35,1047 +70,1556 @@
       -ms-overflow-style: none;
       scrollbar-width: none;
     }
-    /* Анимация появления модальных окон */
-    @keyframes slideUp {
-      from { transform: translateY(100%); opacity: 0.5; }
-      to { transform: translateY(0); opacity: 1; }
+
+    /* Полупрозрачные кнопки поверх тёмного Hero-блока с высокой контрастностью */
+    .glass-btn {
+      background: rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      transition: background-color 0.2s ease, transform 0.15s ease;
     }
-    .animate-slide-up {
-      animation: slideUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    .glass-btn:hover {
+      background: rgba(0, 0, 0, 0.5);
     }
-    @keyframes fadeIn {
-      from { opacity: 0; transform: scale(0.98); }
-      to { opacity: 1; transform: scale(1); }
+    .glass-btn:active {
+      transform: scale(0.96);
     }
-    .animate-fade-in {
-      animation: fadeIn 0.2s ease-out forwards;
+
+    /* Фон Hero-блока: тёмный графит с переходом в фон страницы, без свечений */
+    .hero-surface {
+      background: linear-gradient(180deg, #111827 0%, #111827 calc(100% - 32px), #F5F6F8 100%);
+    }
+
+    /* Анимация нижней шторки */
+    .sheet-backdrop {
+      transition: opacity 0.24s ease;
+    }
+    .sheet-panel {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Пульсирующий индикатор активной смены */
+    @keyframes pulseDot {
+      0%, 100% {
+        transform: scale(1);
+        opacity: 1;
+      }
+      50% {
+        transform: scale(1.35);
+        opacity: 0.65;
+      }
+    }
+    .status-pulse {
+      animation: pulseDot 2s infinite ease-in-out;
     }
   </style>
 </head>
-<body class="bg-slate-200 dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen flex flex-col items-center justify-center p-0 sm:p-4 transition-colors duration-300 select-none">
+<body class="flex items-center justify-center sm:py-6">
 
-  <!-- Верхняя панель демонстрации (над рамкой смартфона): выбор роли и темы -->
-  <div class="w-full max-w-[420px] bg-white/90 dark:bg-slate-900/90 backdrop-blur-md sm:rounded-2xl p-2.5 sm:mb-3 shadow-sm border-b sm:border border-slate-300/70 dark:border-slate-800 flex flex-col gap-2 z-30">
-    <div class="flex items-center justify-between px-1">
-      <div class="flex items-center gap-1.5">
-        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Демо-режим: Роль сотрудника</span>
-      </div>
-      <!-- Переключатель темы (Зал / Кухня) -->
-      <button id="themeToggle" onclick="toggleTheme()" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition">
-        <span id="themeIcon">🌙</span>
-        <span id="themeLabel">Полумрак зала</span>
-      </button>
-    </div>
+  <!-- Внешняя рамка мобильного устройства (на десктопе 393px по центру, на мобильных 100% ширины) -->
+  <div id="app-shell" class="relative w-full max-w-[412px] min-h-screen sm:min-h-[844px] sm:h-[844px] bg-[#F5F6F8] sm:rounded-[38px] sm:border-[8px] sm:border-[#1E293B] sm:shadow-device overflow-hidden flex flex-col">
 
-    <!-- Сегментированный переключатель ролей -->
-    <div class="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl" id="roleSwitcher">
-      <button onclick="setRole('waiter')" data-role="waiter" class="role-btn py-1.5 px-2 rounded-lg text-xs font-semibold transition-all bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm">
-        Официант / Бар
-      </button>
-      <button onclick="setRole('manager')" data-role="manager" class="role-btn py-1.5 px-2 rounded-lg text-xs font-medium transition-all text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
-        Менеджер
-      </button>
-      <button onclick="setRole('cook')" data-role="cook" class="role-btn py-1.5 px-2 rounded-lg text-xs font-medium transition-all text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
-        Повар (Кухня)
-      </button>
-    </div>
-  </div>
+    <!-- Основная прокручиваемая рабочая область -->
+    <main id="main-scroll" class="flex-1 overflow-y-auto no-scrollbar pb-8">
 
-  <!-- Корпус смартфона (на мобильных занимает весь экран, на десктопе — аккуратная рамка 390x812) -->
-  <div id="phoneFrame" class="relative w-full sm:w-[392px] h-[calc(100vh-82px)] sm:h-[790px] bg-slate-50 dark:bg-slate-900 sm:rounded-[44px] sm:border-[8px] sm:border-slate-800 dark:sm:border-slate-800 shadow-phone dark:shadow-phone-dark overflow-hidden flex flex-col justify-between transition-colors duration-300">
+      <!-- =========================================================
+           1 & 2. ТЁМНЫЙ HERO-БЛОК (HEADER + ТЕКУЩАЯ СМЕНА)
+      ========================================================== -->
+      <section class="hero-surface pt-4 pb-12 px-4 text-white relative">
 
-    <!-- Системный статус-бар (имитация iOS/Android) -->
-    <div class="h-7 px-6 pt-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900 shrink-0 z-20">
-      <span id="clockTime">14:25</span>
-      <!-- Динамический островок / вырез камеры -->
-      <div class="hidden sm:block w-24 h-4 bg-slate-900 dark:bg-black rounded-full"></div>
-      <div class="flex items-center gap-1.5">
-        <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 3C7.46 3 3.34 4.78.29 7.67c-.18.18-.29.43-.29.71 0 .28.11.53.29.71l11 11c.39.39 1.02.39 1.41 0l11-11c.18-.18.29-.43.29-.71 0-.28-.11-.53-.29-.71C20.66 4.78 16.54 3 12 3z"/></svg>
-        <div class="w-5 h-2.5 border border-current rounded-[3px] p-[1px] flex items-center">
-          <div class="w-3.5 h-full bg-emerald-500 rounded-[1px]"></div>
-        </div>
-      </div>
-    </div>
+        <!-- 1. Верхний блок (Header поверх Hero-баннера) -->
+        <header class="flex items-center justify-between gap-2 mb-5">
+          <!-- Слева: Кнопка выбора филиала -->
+          <button
+            id="btn-branch-selector"
+            type="button"
+            onclick="openSheet('branch')"
+            class="glass-btn h-10 px-3.5 rounded-full flex items-center gap-2 text-left max-w-[215px]"
+          >
+            <!-- Иконка геолокации -->
+            <svg class="w-4 h-4 text-[#FFD600] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 21s-7-6.1-7-11.5a7 7 0 1 1 14 0C19 14.9 12 21 12 21z"/>
+              <circle cx="12" cy="9.5" r="2.5"/>
+            </svg>
+            <span id="header-branch-name" class="text-[13.5px] font-semibold tracking-tight text-white truncate">Гагарина, 24/7</span>
+            <!-- Стрелка вниз -->
+            <svg class="w-3.5 h-3.5 text-white/80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
 
-    <!-- ===================================================================== -->
-    <!-- 1. ВЕРХНЯЯ ЧАСТЬ (~1/5 ЭКРАНА): ВИДЖЕТ РАСПИСАНИЯ НА 5 ДНЕЙ (КАК ПОГОДА) -->
-    <!-- ===================================================================== -->
-    <header id="scheduleWidget" class="h-[21%] min-h-[154px] max-h-[172px] shrink-0 px-3.5 pt-1.5 pb-2.5 bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-700 dark:from-slate-800 dark:via-indigo-950 dark:to-slate-900 text-white flex flex-col justify-between shadow-md z-10 rounded-b-3xl">
-      <!-- Верхняя строка виджета: приветствие, роль и текущая смена -->
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <div id="userAvatarSmall" class="w-7 h-7 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-xs font-bold border border-white/30">
-            АК
+          <!-- Справа: Три круглые/компактные кнопки с полупрозрачной подложкой -->
+          <div class="flex items-center gap-2 shrink-0">
+            <!-- 1) Поиск -->
+            <button
+              id="btn-search-toggle"
+              type="button"
+              onclick="toggleSearchBar()"
+              aria-label="Поиск"
+              class="glass-btn w-10 h-10 rounded-full flex items-center justify-center text-white"
+            >
+              <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7"/>
+                <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+              </svg>
+            </button>
+
+            <!-- 2) Переключатель языка (ҚҚ / РУ) -->
+            <button
+              id="btn-lang-toggle"
+              type="button"
+              onclick="toggleLanguage()"
+              class="glass-btn w-10 h-10 rounded-full flex items-center justify-center text-[12px] font-bold tracking-wide text-white"
+            >
+              ҚҚ
+            </button>
+
+            <!-- 3) Профиль сотрудника -->
+            <button
+              id="btn-profile"
+              type="button"
+              onclick="openSheet('profile')"
+              aria-label="Профиль"
+              class="glass-btn w-10 h-10 rounded-full flex items-center justify-center text-white relative"
+            >
+              <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                <circle cx="12" cy="7" r="4"/>
+              </svg>
+              <!-- Индикатор роли управляющего -->
+              <span id="role-dot" class="w-2.5 h-2.5 rounded-full bg-[#FFD600] border-2 border-[#111827] absolute top-1.5 right-1.5"></span>
+            </button>
           </div>
-          <div>
-            <div class="flex items-center gap-1.5">
-              <span id="headerUserName" class="text-xs font-bold tracking-tight">Алексей К.</span>
-              <span id="headerRoleBadge" class="text-[10px] px-1.5 py-0.2 bg-white/20 rounded-md font-medium">Бармен</span>
-            </div>
-            <p id="headerShiftSummary" class="text-[11px] text-indigo-100 dark:text-slate-300 leading-tight">Сегодня: Вечерняя 16:00–00:00</p>
+        </header>
+
+        <!-- Скрываемая панель мгновенного поиска -->
+        <div id="search-container" class="hidden mb-4">
+          <div class="glass-btn rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5">
+            <svg class="w-4 h-4 text-white/70 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"/>
+              <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+            </svg>
+            <input
+              id="search-input"
+              type="text"
+              oninput="handleSearchInput(this.value)"
+              placeholder="Поиск по сотруднику или дате..."
+              class="w-full bg-transparent text-[14px] text-white placeholder-white/60 focus:outline-none"
+            />
+            <button
+              id="btn-clear-search"
+              type="button"
+              onclick="clearSearch()"
+              class="text-white/70 hover:text-white text-xs font-medium px-1.5 py-0.5 rounded-lg"
+            >
+              ✕
+            </button>
           </div>
         </div>
-        <button onclick="openFullScheduleModal()" class="text-[11px] font-semibold bg-white/15 hover:bg-white/25 active:scale-95 transition px-2.5 py-1 rounded-full flex items-center gap-1 backdrop-blur-sm">
-          <span>График</span>
-          <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
-        </button>
-      </div>
 
-      <!-- 5-дневная сетка смен (в стиле виджета прогноза погоды iOS/Android) -->
-      <div id="fiveDayGrid" class="grid grid-cols-5 gap-1.5 mt-1">
-        <!-- Заполняется динамически через JS -->
-      </div>
-    </header>
+        <!-- 2. Hero-баннер — Текущая смена и отметка -->
+        <div class="rounded-[16px] bg-white/[0.07] border border-white/[0.12] p-4">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span id="hero-label" class="text-[12.5px] font-medium uppercase tracking-wider text-white/75">
+              Текущая смена
+            </span>
+            <span id="hero-date-chip" class="text-[12px] font-medium text-white/80 bg-white/10 px-2.5 py-0.5 rounded-full">
+              Понедельник, 14 дек
+            </span>
+          </div>
 
-    <!-- ===================================================================== -->
-    <!-- 2. ЦЕНТРАЛЬНАЯ ЧАСТЬ: ДИНАМИЧЕСКИЕ ВКЛАДКИ (ЛЕНТА / СТАТИСТИКА / ОТЗЫВЫ / ПРОФИЛЬ) -->
-    <!-- ===================================================================== -->
-    <main id="mainContent" class="flex-1 overflow-y-auto no-scrollbar px-3.5 pt-3 pb-20 space-y-3">
+          <!-- Крупно время и филиал -->
+          <h1 id="hero-shift-title" class="text-[22px] leading-[28px] font-bold tracking-tight text-white mb-2.5">
+            09:00 – 18:00 • Гагарина
+          </h1>
 
-      <!-- ВКЛАДКА 1: ИНФОРМАЦИОННЫЙ ХАБ + ДЕТАЛИ РАСПИСАНИЯ (По умолчанию) -->
-      <section id="tab-feed" class="space-y-3 animate-fade-in">
-        <!-- Полоска выбранного дня из виджета (быстрая справка по смене) -->
-        <div id="selectedDayBanner" class="bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-3 flex items-center justify-between shadow-sm">
+          <!-- Текущий статус -->
+          <div class="flex items-center gap-2 mb-4">
+            <span id="hero-status-dot" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+            <span id="hero-status-text" class="text-[13.5px] font-medium text-white/90">
+              Не на смене
+            </span>
+          </div>
+
+          <!-- Главная акцентная кнопка действия + Вторичная кнопка Подробнее -->
           <div class="flex items-center gap-2.5">
-            <div id="selectedDayIcon" class="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-300 flex items-center justify-center text-lg">
-              🌙
-            </div>
-            <div>
-              <div class="flex items-center gap-1.5">
-                <span id="selectedDayTitle" class="text-xs font-bold text-slate-800 dark:text-slate-100">Пт, 11 дек • Вечерняя смена</span>
-                <span id="selectedDayTag" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">Сегодня</span>
-              </div>
-              <p id="selectedDaySub" class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">16:00 – 00:00 (8 ч) • Позиция: Основной бар</p>
-            </div>
-          </div>
-          <button onclick="openSelectedShiftDetails()" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 transition" title="Подробнее о смене">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          </button>
-        </div>
+            <button
+              id="btn-clock-action"
+              type="button"
+              onclick="toggleClockStatus()"
+              class="flex-1 h-12 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.98] transition-all font-semibold text-[15px] text-white flex items-center justify-center gap-2 shadow-md"
+            >
+              <svg id="btn-clock-icon" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/>
+                <polyline points="12 7 12 12 15 14"/>
+              </svg>
+              <span id="btn-clock-label">Я пришёл</span>
+            </button>
 
-        <!-- Заголовок ленты и счетчик непрочитанных -->
-        <div class="flex items-center justify-between pt-0.5">
-          <h2 class="text-sm font-extrabold tracking-tight text-slate-800 dark:text-white">Важное на смену</h2>
-          <span id="unreadCounter" class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 rounded-full">
-            2 новых
+            <button
+              id="btn-hero-details"
+              type="button"
+              onclick="openCurrentShiftDetails()"
+              class="glass-btn h-12 px-4 rounded-2xl font-semibold text-[14px] text-white flex items-center justify-center shrink-0"
+            >
+              Подробнее
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           3. НАВИГАЦИЯ ПО РАЗДЕЛАМ (FILTER PILLS)
+      ========================================================== -->
+      <section class="px-4 -mt-1 mb-4">
+        <div id="filter-pills" class="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+          <!-- Чипсы рендерятся динамически в зависимости от роли и языка -->
+        </div>
+      </section>
+
+      <!-- =========================================================
+           4. СИНИЙ ИНФО-БАННЕР «ГРАФИК НА НЕДЕЛЮ»
+      ========================================================== -->
+      <section class="px-4 mb-5">
+        <div class="rounded-[16px] bg-[#0066FF] p-4 text-white relative overflow-hidden">
+          <div class="relative z-10">
+            <!-- Сверху жёлтый бейдж Расписание / Кесте -->
+            <div class="inline-flex items-center gap-1.5 bg-[#FFD600] text-[#111827] text-[11.5px] font-bold px-2.5 py-1 rounded-full mb-2.5">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="3"/>
+                <line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/>
+                <line x1="3" y1="10" x2="21" y2="10"/>
+              </svg>
+              <span id="banner-badge-text">Расписание</span>
+            </div>
+
+            <!-- Основной текст белым -->
+            <h2 id="banner-title" class="text-[16px] font-bold leading-snug text-white mb-1">
+              Ваши смены на неделю готовы
+            </h2>
+            <p id="banner-subtitle" class="text-[13px] text-white/85 mb-3.5">
+              Следующая смена: завтра, 09:00–18:00
+            </p>
+
+            <!-- Кнопка действия Открыть календарь -->
+            <button
+              id="btn-open-calendar"
+              type="button"
+              onclick="openSheet('calendar')"
+              class="w-full sm:w-auto bg-white text-[#0066FF] hover:bg-blue-50 active:scale-[0.98] transition-all font-semibold text-[13.5px] px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 shadow-sm"
+            >
+              <span id="banner-btn-text">Открыть календарь</span>
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 18 15 12 9 6"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           5. СЕТКА КАРТОЧЕК (СМЕНЫ / КОМАНДА / ОПОЗДАНИЯ / ТАБЕЛЬ)
+      ========================================================== -->
+      <section class="px-4">
+        <!-- Заголовок секции и счётчик -->
+        <div class="flex items-center justify-between mb-3">
+          <h3 id="section-title" class="text-[17px] font-bold text-[#111827] tracking-tight">
+            Ближайшие смены
+          </h3>
+          <span id="section-count" class="text-[12.5px] font-semibold text-slate-500 bg-white px-2.5 py-1 rounded-full shadow-sm">
+            4 смены
           </span>
         </div>
 
-        <!-- Фильтры категорий информационного хаба -->
-        <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5" id="feedFilters">
-          <button onclick="filterFeed('all')" data-filter="all" class="feed-filter-btn shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 dark:bg-indigo-600 text-white shadow-sm transition">
-            Все
-          </button>
-          <button onclick="filterFeed('menu')" data-filter="menu" class="feed-filter-btn shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition">
-            🍸 Новое меню
-          </button>
-          <button onclick="filterFeed('rules')" data-filter="rules" class="feed-filter-btn shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition">
-            📋 Новые правила
-          </button>
-          <button onclick="filterFeed('events')" data-filter="events" class="feed-filter-btn shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition">
-            🎉 Мероприятия
-          </button>
+        <!-- Пояснение: пример с выдуманными людьми или смены устарели -->
+        <p id="section-note" class="hidden text-[12.5px] text-slate-500 -mt-1 mb-3"></p>
+
+        <!-- Контейнер карточек (2 колонки с отступом 12px для смен, 1 колонка для табеля) -->
+        <div id="cards-grid" class="grid grid-cols-2 gap-3">
+          <!-- Карточки рендерятся динамически через JS -->
         </div>
 
-        <!-- Список карточек информационного хаба -->
-        <div id="feedCardsContainer" class="space-y-2.5">
-          <!-- Карточки рендерятся через JS -->
-        </div>
-      </section>
-
-      <!-- ВКЛАДКА 2: СТАТИСТИКА ЗА ДЕНЬ -->
-      <section id="tab-stats" class="hidden space-y-3 animate-fade-in">
-        <div class="flex items-center justify-between">
-          <div>
-            <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Статистика за сегодня</h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Пятница, 11 декабря • Смена открыта</p>
+        <!-- Состояние пустого поиска -->
+        <div id="empty-state" class="hidden bg-white rounded-[16px] p-6 text-center shadow-card">
+          <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"/>
+              <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+            </svg>
           </div>
-          <span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live
-          </span>
-        </div>
-
-        <!-- Контейнер статистики под выбранную роль -->
-        <div id="statsContent" class="space-y-3">
-          <!-- Динамически заполняется в зависимости от роли -->
+          <p id="empty-state-title" class="text-[15px] font-semibold text-[#111827] mb-1">Ничего не найдено</p>
+          <p id="empty-state-desc" class="text-[13px] text-slate-500">Попробуйте изменить запрос поиска</p>
         </div>
       </section>
-
-      <!-- ВКЛАДКА 3: ОТЗЫВЫ ГОСТЕЙ (Скрывается для роли Повар/Кухня) -->
-      <section id="tab-reviews" class="hidden space-y-3 animate-fade-in">
-        <div class="flex items-center justify-between">
-          <div>
-            <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Отзывы гостей</h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Обратная связь по вашим столам и бару</p>
-          </div>
-          <div class="flex items-center gap-1 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-xl">
-            <span class="text-sm font-extrabold">4.9</span>
-            <span class="text-xs">★</span>
-          </div>
-        </div>
-
-        <!-- Фильтр отзывов -->
-        <div class="flex gap-1.5">
-          <button onclick="filterReviews('all')" data-rev="all" class="rev-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 dark:bg-indigo-600 text-white">Все (4)</button>
-          <button onclick="filterReviews('positive')" data-rev="positive" class="rev-filter-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">Позитивные</button>
-          <button onclick="filterReviews('attention')" data-rev="attention" class="rev-filter-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">Требуют внимания</button>
-        </div>
-
-        <div id="reviewsContainer" class="space-y-2.5">
-          <!-- Карточки отзывов рендерятся через JS -->
-        </div>
-      </section>
-
-      <!-- ВКЛАДКА 4: ПРОФИЛЬ СОТРУДНИКА -->
-      <section id="tab-profile" class="hidden space-y-3 animate-fade-in">
-        <!-- Карточка сотрудника -->
-        <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-sm flex items-center gap-3.5">
-          <div id="profileAvatar" class="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center text-xl font-extrabold shadow-md">
-            АК
-          </div>
-          <div class="flex-1">
-            <h2 id="profileName" class="text-base font-extrabold text-slate-900 dark:text-white">Алексей Ковалёв</h2>
-            <p id="profilePosition" class="text-xs font-medium text-indigo-600 dark:text-indigo-400">Старший бармен • Основной зал</p>
-            <div class="flex items-center gap-2 mt-1.5">
-              <span class="text-[11px] bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-md text-slate-600 dark:text-slate-300">ID: #4082</span>
-              <span class="text-[11px] bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-md font-medium">На смене</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Финансы и часы за декабрь -->
-        <div class="grid grid-cols-2 gap-2.5">
-          <div class="bg-white dark:bg-slate-800 rounded-2xl p-3.5 border border-slate-200/80 dark:border-slate-700">
-            <span class="text-[11px] text-slate-500 dark:text-slate-400">Отработано (Дек)</span>
-            <div class="text-xl font-extrabold text-slate-900 dark:text-white mt-0.5" id="profileHours">112 ч</div>
-            <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">14 смен закрыто</span>
-          </div>
-          <div class="bg-white dark:bg-slate-800 rounded-2xl p-3.5 border border-slate-200/80 dark:border-slate-700">
-            <span class="text-[11px] text-slate-500 dark:text-slate-400">Ставка + KPI</span>
-            <div class="text-xl font-extrabold text-slate-900 dark:text-white mt-0.5" id="profileRate">380 ₽/ч</div>
-            <span class="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">+ личные чаевые</span>
-          </div>
-        </div>
-
-        <!-- Личные документы и медкнижка -->
-        <div class="bg-white dark:bg-slate-800 rounded-2xl p-3.5 border border-slate-200/80 dark:border-slate-700 space-y-2.5">
-          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400">Документы и допуски</h3>
-
-          <div class="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-700/70">
-            <div class="flex items-center gap-2.5">
-              <span class="w-8 h-8 rounded-xl bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 flex items-center justify-center text-sm">🩺</span>
-              <div>
-                <p class="text-xs font-semibold text-slate-800 dark:text-slate-100">Медкнижка (ЛМК)</p>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400">Действительна до 18.08.2027</p>
-              </div>
-            </div>
-            <span class="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-2 py-1 rounded-lg">Активна</span>
-          </div>
-
-          <div class="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-700/70">
-            <div class="flex items-center gap-2.5">
-              <span class="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center text-sm">💳</span>
-              <div>
-                <p class="text-xs font-semibold text-slate-800 dark:text-slate-100">СБП Чаевые (QR-код)</p>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400">Привязана карта •• 4419</p>
-              </div>
-            </div>
-            <button onclick="showToast('Персональный QR-код чаевых скопирован!')" class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">QR-код</button>
-          </div>
-
-          <div class="flex items-center justify-between pt-1">
-            <div class="flex items-center gap-2.5">
-              <span class="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-300 flex items-center justify-center text-sm">🎓</span>
-              <div>
-                <p class="text-xs font-semibold text-slate-800 dark:text-slate-100">Аттестация: Зимнее меню</p>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400">Сдано на 96% (05.12.2026)</p>
-              </div>
-            </div>
-            <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Сдано</span>
-          </div>
-        </div>
-
-        <!-- Быстрые действия -->
-        <button onclick="showToast('Запрос на обмен сменой отправлен менеджеру')" class="w-full py-3 rounded-2xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-bold shadow-sm hover:opacity-95 active:scale-[0.99] transition">
-          Запросить обмен сменой или отгул
-        </button>
-      </section>
-
     </main>
 
-    <!-- ===================================================================== -->
-    <!-- 3. НИЖНЯЯ НАВИГАЦИОННАЯ ПАНЕЛЬ (TAB BAR)                                -->
-    <!-- ===================================================================== -->
-    <nav id="bottomTabBar" class="absolute bottom-0 inset-x-0 h-[68px] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-2 pb-1.5 pt-1 flex items-center justify-around z-20">
-      <!-- Кнопка 1: Расписание -->
-      <button onclick="switchTab('feed')" data-tab="feed" class="nav-btn flex-1 flex flex-col items-center justify-center py-1 rounded-xl text-indigo-600 dark:text-indigo-400 transition">
-        <div class="relative">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-          <span id="navFeedDot" class="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-rose-500"></span>
-        </div>
-        <span class="text-[10px] font-bold mt-1">Расписание</span>
-      </button>
-
-      <!-- Кнопка 2: Статистика за день -->
-      <button onclick="switchTab('stats')" data-tab="stats" class="nav-btn flex-1 flex flex-col items-center justify-center py-1 rounded-xl text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-        <span class="text-[10px] font-semibold mt-1">Статистика</span>
-      </button>
-
-      <!-- Кнопка 3: Отзывы гостей (скрывается для Повара) -->
-      <button id="navReviewsBtn" onclick="switchTab('reviews')" data-tab="reviews" class="nav-btn flex-1 flex flex-col items-center justify-center py-1 rounded-xl text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition">
-        <div class="relative">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>
-          <span class="absolute -top-1 -right-1.5 text-[9px] font-extrabold bg-amber-400 text-slate-950 px-1 rounded-full leading-tight">4</span>
-        </div>
-        <span class="text-[10px] font-semibold mt-1">Отзывы</span>
-      </button>
-
-      <!-- Кнопка 4: Личная информация -->
-      <button onclick="switchTab('profile')" data-tab="profile" class="nav-btn flex-1 flex flex-col items-center justify-center py-1 rounded-xl text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
-        <span class="text-[10px] font-semibold mt-1">Профиль</span>
-      </button>
-    </nav>
-
-    <!-- ===================================================================== -->
-    <!-- МОДАЛЬНОЕ ОКНО (Bottom Sheet) ДЛЯ ПОДРОБНОСТЕЙ КАРТОЧКИ ИЛИ СМЕНЫ      -->
-    <!-- ===================================================================== -->
-    <div id="modalBackdrop" onclick="closeModal()" class="hidden absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] z-40 flex items-end justify-center">
-      <div id="modalSheet" onclick="event.stopPropagation()" class="w-full bg-white dark:bg-slate-900 rounded-t-3xl p-5 pb-7 max-h-[82%] overflow-y-auto no-scrollbar shadow-2xl border-t border-slate-200 dark:border-slate-800 animate-slide-up">
-        <div class="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-4"></div>
-        <div id="modalBody"></div>
+    <!-- =========================================================
+         ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ (TOAST)
+    ========================================================== -->
+    <div id="toast" class="pointer-events-none fixed sm:absolute bottom-5 left-4 right-4 z-50 flex justify-center opacity-0 translate-y-3 transition-all duration-200">
+      <div class="bg-[#111827] text-white text-[13.5px] font-medium px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 max-w-full">
+        <span id="toast-dot" class="w-2.5 h-2.5 rounded-full bg-[#16A34A] shrink-0"></span>
+        <span id="toast-message" class="truncate">Отметка сохранена</span>
       </div>
     </div>
 
-    <!-- ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ (TOAST вместо alert) -->
-    <div id="toastBox" class="hidden absolute top-20 left-1/2 -translate-x-1/2 w-[88%] bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold px-4 py-2.5 rounded-2xl shadow-lg z-50 text-center transition-all">
+    <!-- =========================================================
+         МОДАЛЬНАЯ НИЖНЯЯ ШТОРКА (BOTTOM SHEET)
+    ========================================================== -->
+    <div id="sheet-overlay" class="hidden fixed sm:absolute inset-0 z-40 flex flex-col justify-end">
+      <!-- Полупрозрачный фон -->
+      <div onclick="closeSheet()" class="sheet-backdrop absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"></div>
+
+      <!-- Контент шторки -->
+      <div id="sheet-content" class="sheet-panel relative z-10 bg-white rounded-t-[24px] px-4 pt-3 pb-7 max-h-[85%] overflow-y-auto no-scrollbar shadow-2xl">
+        <!-- Полоска захвата -->
+        <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-4"></div>
+
+        <!-- Сюда подставляется динамический HTML выбранной шторки -->
+        <div id="sheet-body"></div>
+      </div>
     </div>
 
   </div>
 
-  <!-- ===================================================================== -->
-  <!-- ЛОГИКА ИНТЕРАКТИВНОГО ПРОТОТИПА                                       -->
-  <!-- ===================================================================== -->
   <script>
-    // Состояние приложения
-    const state = {
-      role: 'waiter', // 'waiter' | 'manager' | 'cook'
-      activeTab: 'feed',
-      selectedDayIndex: 0, // 0 = Сегодня (Пт)
-      feedFilter: 'all',
-      reviewFilter: 'all',
-      acknowledgedIds: new Set([3]), // ID карточек, с которыми сотрудник уже ознакомился
+    /* =====================================================================
+       ДАННЫЕ И СЛОВАРЬ ЛОКАЛИЗАЦИИ (СТРОГО РУ ИЛИ ҚҚ БЕЗ СМЕШЕНИЯ)
+    ===================================================================== */
+    const I18N = {
+      ru: {
+        langToggle: 'ҚҚ',
+        searchPlaceholder: 'Поиск по сотруднику или дате...',
+        currentShift: 'Текущая смена',
+        notOnShift: 'Не на смене',
+        qrHint: 'Отметка — по QR-коду на точке',
+        noShiftToday: 'Смен на сегодня нет',
+        offToday: 'Сегодня выходной',
+        timeInChat: 'Время — в чате бота',
+        today: 'Сегодня',
+        tomorrow: 'Завтра',
+        nextShift: 'Следующая смена',
+        noNextShift: 'Смен впереди нет',
+        weekCount: 'Смен на 7 дней:',
+        exampleNote: 'Пример: люди и время выдуманы',
+        staleNote: 'Смены на',
+        staleHint: 'Чтобы обновить, отправьте боту /start',
+        noShiftsTitle: 'Смен впереди нет',
+        noShiftsDesc: 'Когда смену назначат, она появится здесь',
+        example: 'Пример.',
+        planned: 'По графику',
+        past: 'Прошла',
+        duration: 'Длительность',
+        myProfile: 'Мой профиль',
+        minutes: 'мин',
+        onShiftSince: 'На смене с',
+        shiftCompletedToday: 'Смена завершена в',
+        clockIn: 'Я пришёл',
+        clockOut: 'Я ушёл',
+        shiftDoneBtn: 'Смена закрыта',
+        details: 'Подробнее',
+        filters: {
+          myShifts: 'Мои смены',
+          onShift: 'Кто на смене',
+          late: 'Опоздания',
+          timesheet: 'Табель',
+        },
+        bannerBadge: 'Расписание',
+        openCalendar: 'Открыть календарь',
+        sectionTitles: {
+          myShifts: 'Ближайшие смены',
+          onShift: 'Сейчас на смене',
+          late: 'Опоздания сотрудников',
+          timesheet: 'Табель часов за неделю',
+        },
+        countUnits: {
+          shifts: ['смена', 'смены', 'смен'],
+          staff: ['сотрудник', 'сотрудника', 'сотрудников'],
+          records: ['запись', 'записи', 'записей'],
+        },
+        statuses: {
+          onShift: 'На смене',
+          late: 'Опоздал',
+          completed: 'Завершена',
+          expected: 'Ожидается',
+        },
+        arrivedPrefix: 'Пришёл:',
+        waitingLabel: 'Ожидание',
+        completedFactPrefix: 'Факт:',
+        emptyTitle: 'Ничего не найдено',
+        emptyDesc: 'Попробуйте изменить запрос поиска',
+        sheets: {
+          selectBranch: 'Выберите филиал',
+          branchHint: 'Пример: адреса и часы для макета',
+          activeBadge: 'Текущий',
+          profileTitle: 'Профиль сотрудника',
+          roleLabel: 'Роль в системе',
+          roleManager: 'Управляющий',
+          roleStaff: 'Сотрудник',
+          roleHint: 'Переключите роль для проверки доступа к разделам «Опоздания» и «Табель»',
+          branchLabel: 'Закреплённый филиал',
+          positionLabel: 'Должность',
+          positionManager: 'Управляющий филиалом',
+          positionStaff: 'Старший специалист смены',
+          logoutBtn: 'Выйти из аккаунта',
+          logoutToast: 'Выход из рабочей сессии выполнен',
+          calendarTitle: 'Календарь смен',
+          weekdays: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
+          legendWork: 'Рабочая смена',
+          legendDone: 'Завершена',
+          legendOff: 'Выходной',
+          dayOffTitle: 'Выходной день',
+          dayOffDesc: 'На эту дату рабочие смены не назначены',
+          shiftDetailsTitle: 'Детали смены',
+          detailBranch: 'Филиал',
+          detailPlan: 'Плановое время',
+          detailFact: 'Фактическая отметка',
+          detailBreak: 'Перерыв',
+          detailGeo: 'Отметка геопозиции',
+          geoVerified: 'Подтверждена в радиусе филиала',
+          geoPending: 'Ожидается отметка на точке',
+          closeBtn: 'Закрыть',
+          clockInToast: 'Отметка прихода зафиксирована:',
+          clockOutToast: 'Смена завершена. Время ухода:',
+          branchChangedToast: 'Выбран филиал:',
+          timesheetPlan: 'План:',
+          timesheetFact: 'Факт:',
+          timesheetShifts: 'Смен:',
+          hoursUnit: 'ч',
+        },
+      },
+      kk: {
+        langToggle: 'РУ',
+        searchPlaceholder: 'Қызметкер немесе күн бойынша іздеу...',
+        currentShift: 'Бүгінгі ауысым',
+        notOnShift: 'Ауысымда емес',
+        qrHint: 'Белгі — нүктедегі QR-код арқылы',
+        noShiftToday: 'Бүгін ауысым жоқ',
+        offToday: 'Бүгін демалыс',
+        timeInChat: 'Уақыты — бот чатында',
+        today: 'Бүгін',
+        tomorrow: 'Ертең',
+        nextShift: 'Келесі ауысым',
+        noNextShift: 'Алда ауысым жоқ',
+        weekCount: '7 күндегі ауысым саны:',
+        exampleNote: 'Мысал: адамдар мен уақыт ойдан алынған',
+        staleNote: 'Ауысымдар күні:',
+        staleHint: 'Жаңарту үшін ботқа /start жіберіңіз',
+        noShiftsTitle: 'Алда ауысым жоқ',
+        noShiftsDesc: 'Ауысым тағайындалса, осында шығады',
+        example: 'Мысал.',
+        planned: 'Кесте бойынша',
+        past: 'Өтті',
+        duration: 'Ұзақтығы',
+        myProfile: 'Менің профилім',
+        minutes: 'мин',
+        onShiftSince: 'бастап ауысымда',
+        shiftCompletedToday: 'Ауысым аяқталды:',
+        clockIn: 'Мен келдім',
+        clockOut: 'Мен кеттім',
+        shiftDoneBtn: 'Ауысым жабылды',
+        details: 'Толығырақ',
+        filters: {
+          myShifts: 'Менің ауысымдарым',
+          onShift: 'Ауысымда кім бар',
+          late: 'Кешігулер',
+          timesheet: 'Табель',
+        },
+        bannerBadge: 'Кесте',
+        openCalendar: 'Күнтізбені ашу',
+        sectionTitles: {
+          myShifts: 'Алдағы ауысымдар',
+          onShift: 'Қазір ауысымда',
+          late: 'Қызметкерлердің кешігуі',
+          timesheet: 'Апталық сағат табелі',
+        },
+        countUnits: {
+          shifts: ['ауысым', 'ауысым', 'ауысым'],
+          staff: ['қызметкер', 'қызметкер', 'қызметкер'],
+          records: ['жазба', 'жазба', 'жазба'],
+        },
+        statuses: {
+          onShift: 'Ауысымда',
+          late: 'Кешікті',
+          completed: 'Аяқталды',
+          expected: 'Күтілуде',
+        },
+        arrivedPrefix: 'Келді:',
+        waitingLabel: 'Күтілуде',
+        completedFactPrefix: 'Нақты:',
+        emptyTitle: 'Ештеңе табылмады',
+        emptyDesc: 'Іздеу сұрауын өзгертіп көріңіз',
+        sheets: {
+          selectBranch: 'Филиалды таңдаңыз',
+          branchHint: 'Мысал: мекенжай мен уақыт макет үшін',
+          activeBadge: 'Ағымдағы',
+          profileTitle: 'Қызметкер профилі',
+          roleLabel: 'Жүйедегі рөлі',
+          roleManager: 'Басқарушы',
+          roleStaff: 'Қызметкер',
+          roleHint: '«Кешігулер» және «Табель» бөлімдеріне қолжетімділікті тексеру үшін рөлді ауыстырыңыз',
+          branchLabel: 'Бекітілген филиал',
+          positionLabel: 'Лауазымы',
+          positionManager: 'Филиал басқарушысы',
+          positionStaff: 'Ауысымның аға маманы',
+          logoutBtn: 'Аккаунттан шығу',
+          logoutToast: 'Жұмыс сессиясынан шығу орындалды',
+          calendarTitle: 'Ауысымдар күнтізбесі',
+          weekdays: ['Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб', 'Жк'],
+          legendWork: 'Жұмыс ауысымы',
+          legendDone: 'Аяқталды',
+          legendOff: 'Демалыс',
+          dayOffTitle: 'Демалыс күні',
+          dayOffDesc: 'Бұл күнге жұмыс ауысымдары тағайындалмаған',
+          shiftDetailsTitle: 'Ауысым мәліметтері',
+          detailBranch: 'Филиал',
+          detailPlan: 'Жоспарлы уақыт',
+          detailFact: 'Нақты белгі',
+          detailBreak: 'Үзіліс',
+          detailGeo: 'Геопозиция белгісі',
+          geoVerified: 'Филиал аумағында расталды',
+          geoPending: 'Нүктеде белгілену күтілуде',
+          closeBtn: 'Жабу',
+          clockInToast: 'Келу уақыты тіркелді:',
+          clockOutToast: 'Ауысым аяқталды. Кету уақыты:',
+          branchChangedToast: 'Филиал таңдалды:',
+          timesheetPlan: 'Жоспар:',
+          timesheetFact: 'Нақты:',
+          timesheetShifts: 'Ауысым:',
+          hoursUnit: 'сағ',
+        },
+      },
     };
 
-    // Данные сотрудников под каждую роль
-    const roleProfiles = {
-      waiter: {
-        name: 'Алексей Ковалёв',
-        shortName: 'Алексей К.',
-        initials: 'АК',
-        badge: 'Бармен / Зал',
-        position: 'Старший бармен • Основной зал',
-        hours: '112 ч',
-        rate: '380 ₽/ч',
-        schedule: [
-          { day: 'Пт', date: '11 дек', fullDay: 'Пятница, 11 декабря', type: 'evening', icon: '🌙', label: '16–00', time: '16:00 – 00:00 (8 ч)', zone: 'Основной бар', partner: 'Марина С. (официант), Дмитрий В. (менеджер)', isToday: true },
-          { day: 'Сб', date: '12 дек', fullDay: 'Суббота, 12 декабря', type: 'evening', icon: '🔥', label: '15–01', time: '15:00 – 01:00 (10 ч)', zone: 'Бар + Банкетный зал', partner: 'Полный состав смены (банкет 40 чел.)', isToday: false },
-          { day: 'Вс', date: '13 дек', fullDay: 'Воскресенье, 13 декабря', type: 'day', icon: '☀️', label: '12–21', time: '12:00 – 21:00 (9 ч)', zone: 'Контактная стойка', partner: 'Игорь П. (бармен)', isToday: false },
-          { day: 'Пн', date: '14 дек', fullDay: 'Понедельник, 14 декабря', type: 'off', icon: '🛋️', label: 'Вых', time: 'Выходной день', zone: 'Отдых', partner: 'Смена закрыта коллегами', isToday: false },
-          { day: 'Вт', date: '15 дек', fullDay: 'Вторник, 15 декабря', type: 'morning', icon: '🌅', label: '09–18', time: '09:00 – 18:00 (9 ч)', zone: 'Утренний кофе-бар', partner: 'Елена М. (менеджер)', isToday: false },
-        ]
-      },
-      manager: {
-        name: 'Елена Морозова',
-        shortName: 'Елена М.',
-        initials: 'ЕМ',
-        badge: 'Менеджер',
-        position: 'Управляющий сменой • Зал и Бар',
-        hours: '136 ч',
-        rate: '520 ₽/ч',
-        schedule: [
-          { day: 'Пт', date: '11 дек', fullDay: 'Пятница, 11 декабря', type: 'day', icon: '⚡', label: '11–23', time: '11:00 – 23:00 (12 ч)', zone: 'Управление залом', partner: 'В смене: 6 официантов, 2 бармена, 4 повара', isToday: true },
-          { day: 'Сб', date: '12 дек', fullDay: 'Суббота, 12 декабря', type: 'evening', icon: '🔥', label: '12–01', time: '12:00 – 01:00 (13 ч)', zone: 'Контроль банкета (40 чел)', partner: 'Усиленный состав + хостес', isToday: false },
-          { day: 'Вс', date: '13 дек', fullDay: 'Воскресенье, 13 декабря', type: 'off', icon: '🛋️', label: 'Вых', time: 'Выходной день', zone: 'Дежурный менеджер: Дмитрий В.', partner: '—', isToday: false },
-          { day: 'Пн', date: '14 дек', fullDay: 'Понедельник, 14 декабря', type: 'morning', icon: '📊', label: '09–19', time: '09:00 – 19:00 (10 ч)', zone: 'Закупки и инвентаризация', partner: 'Шеф-повар Артём Г.', isToday: false },
-          { day: 'Вт', date: '15 дек', fullDay: 'Вторник, 15 декабря', type: 'morning', icon: '🌅', label: '10–21', time: '10:00 – 21:00 (11 ч)', zone: 'Управление залом', partner: 'Дневная команда', isToday: false },
-        ]
-      },
-      cook: {
-        name: 'Артём Громов',
-        shortName: 'Артём Г.',
-        initials: 'АГ',
-        badge: 'Су-шеф',
-        position: 'Су-шеф • Горячий и холодный цех',
-        hours: '128 ч',
-        rate: '460 ₽/ч',
-        schedule: [
-          { day: 'Пт', date: '11 дек', fullDay: 'Пятница, 11 декабря', type: 'day', icon: '🔥', label: '11–23', time: '11:00 – 23:00 (12 ч)', zone: 'Горячий цех / Раздача', partner: '3 повара линии, 1 заготовщик', isToday: true },
-          { day: 'Сб', date: '12 дек', fullDay: 'Суббота, 12 декабря', type: 'evening', icon: '👨‍🍳', label: '10–23', time: '10:00 – 23:00 (13 ч)', zone: 'Банкетное меню + A la carte', partner: 'Вся бригада кухни (6 чел.)', isToday: false },
-          { day: 'Вс', date: '13 дек', fullDay: 'Воскресенье, 13 декабря', type: 'day', icon: '☀️', label: '11–22', time: '11:00 – 22:00 (11 ч)', zone: 'Раздача', partner: '2 повара линии', isToday: false },
-          { day: 'Пн', date: '14 дек', fullDay: 'Понедельник, 14 декабря', type: 'off', icon: '🛋️', label: 'Вых', time: 'Выходной день', zone: 'Отдых', partner: '—', isToday: false },
-          { day: 'Вт', date: '15 дек', fullDay: 'Вторник, 15 декабря', type: 'morning', icon: '🔪', label: '08–18', time: '08:00 – 18:00 (10 ч)', zone: 'Приёмка поставок и заготовки', partner: 'Шеф-повар', isToday: false },
-        ]
-      }
-    };
-
-    // Информационный хаб (Новое меню, Новые правила, Мероприятия)
-    const feedItems = [
+    /* =====================================================================
+       СПРАВОЧНИК ФИЛИАЛОВ
+    ===================================================================== */
+    const BRANCHES = [
       {
-        id: 1,
-        category: 'menu',
-        badge: 'Новое меню • Стоп-лист',
-        badgeColor: 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300',
-        icon: '🍊',
-        time: 'Сегодня, 12:30',
-        title: 'Зимний спешл: Цитрусовый грог и Пряный раф',
-        summary: 'Запускаем 4 согревающих напитка и обновляем стоп-лист по десертам на вечер пятницы.',
-        details: `
-          <div class="space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            <p class="font-semibold text-slate-900 dark:text-white">Новые позиции в барной карте:</p>
-            <ul class="list-disc pl-4 space-y-1">
-              <li><b>Облепиховый грог с розмарином (350 мл — 490 ₽)</b>: пюре облепихи, мёд, пряный ром, свежий розмарин. Подаётся в термобокале.</li>
-              <li><b>Раф «Солёная карамель и пекан» (300 мл — 420 ₽)</b>: эспрессо, сливки 11%, домашняя карамель, крошка пекана.</li>
-            </ul>
-            <div class="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200">
-              <b>⚠️ Стоп-лист на сегодня (11.12):</b> Тарт с инжиром (осталось 2 порции), Устрицы Фин де Клер.
-            </div>
-            <p class="text-[11px] text-slate-400">Аллергены: мёд, орехи пекан, лактоза. Обязательно уточняйте у гостя перед подачей.</p>
-          </div>
-        `
+        id: 'gagarina',
+        headerName: { ru: 'Гагарина, 24/7', kk: 'Гагарин, 24/7' },
+        shortName: { ru: 'Гагарина', kk: 'Гагарин' },
+        fullLabel: { ru: 'Гагарина, 24/7 — Круглосуточно', kk: 'Гагарин, 24/7 — Тәулік бойы' },
+        schedule: { ru: 'Круглосуточно', kk: 'Тәулік бойы' },
+        shiftTime: '09:00 – 18:00',
       },
       {
-        id: 2,
-        category: 'events',
-        badge: 'Мероприятия',
-        badgeColor: 'bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-300',
-        icon: '🥂',
-        time: 'Завтра, 18:00',
-        title: 'Банкет на 40 человек в малом зале (Суббота)',
-        summary: 'Корпоративный ужин IT-компании. Предзаказ по горячему, welcome-зона с игристым в 17:45.',
-        details: `
-          <div class="space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            <div class="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800">
-              <div><span class="text-slate-400 block">Гостей:</span><b>40 человек</b></div>
-              <div><span class="text-slate-400 block">Тайминг:</span><b>18:00 – 23:30</b></div>
-              <div><span class="text-slate-400 block">Ответственный:</span><b>Елена М.</b></div>
-              <div><span class="text-slate-400 block">Сервисный сбор:</span><b>10% включено</b></div>
-            </div>
-            <p><b>План подачи:</b></p>
-            <ul class="list-disc pl-4 space-y-1">
-              <li><b>17:45</b> — Welcome-фуршет у входа (40 бокалов Просекко + канапе).</li>
-              <li><b>18:15</b> — Холодные закуски и салаты в стол.</li>
-              <li><b>19:30</b> — Вынос горячих блюд (24 стейка рибай, 16 филе лосося).</li>
-              <li><b>21:15</b> — Вынос праздничного торта со свечами-фонтанами.</li>
-            </ul>
-          </div>
-        `
+        id: 'abaya',
+        headerName: { ru: 'Абая, 112', kk: 'Абай, 112' },
+        shortName: { ru: 'Абая', kk: 'Абай' },
+        fullLabel: { ru: 'Абая, 112 — 08:00 – 23:00', kk: 'Абай, 112 — 08:00 – 23:00' },
+        schedule: '08:00 – 23:00',
+        shiftTime: '08:00 – 17:00',
       },
       {
-        id: 3,
-        category: 'rules',
-        badge: 'Новые правила',
-        badgeColor: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300',
-        icon: '📋',
-        time: 'Вчера',
-        title: 'Обновлённый чек-лист закрытия смены и кассы',
-        summary: 'Добавлена фотофиксация чистоты кофемашины и температурного журнала холодильников.',
-        details: `
-          <div class="space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            <p>С 10 декабря перед сдачей смены необходимо выполнить 4 обязательных пункта:</p>
-            <ol class="list-decimal pl-4 space-y-1.5">
-              <li>Провести обратную промывку групп кофемашины со средством и сфотографировать холдеры.</li>
-              <li>Заполнить электронный журнал температур холодильных камер (норма: +2°C ... +4°C).</li>
-              <li>Сверить Z-отчёт и терминалы эквайринга до 00:15.</li>
-              <li>Передать остатки заготовок утренней смене через чат.</li>
-            </ol>
-          </div>
-        `
+        id: 'dostyk',
+        headerName: { ru: 'Достык, 48', kk: 'Достық, 48' },
+        shortName: { ru: 'Достык', kk: 'Достық' },
+        fullLabel: { ru: 'Достык, 48 — 09:00 – 22:00', kk: 'Достық, 48 — 09:00 – 22:00' },
+        schedule: '09:00 – 22:00',
+        shiftTime: '10:00 – 19:00',
       },
       {
-        id: 4,
-        category: 'events',
-        badge: 'Дегустация',
-        badgeColor: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300',
-        icon: '🍷',
-        time: 'Пн, 14 дек • 15:30',
-        title: 'Дегустация новых вин и обучение от сомелье',
-        summary: 'Разберём 5 позиций по бокалам и научимся быстро подбирать пейринг к мясным блюдам.',
-        details: `
-          <div class="space-y-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            <p>Приглашаем официантов и барменов на закрытую дегустацию в понедельник в 15:30 (продолжительность 45 минут).</p>
-            <p>Разберём вкусовой профиль, правильную температуру подачи и ключевые фразы для рекомендации гостям, чтобы увеличить средний чек по бару.</p>
-          </div>
-        `
-      }
+        id: 'seifullina',
+        headerName: { ru: 'Сейфуллина, 502', kk: 'Сейфуллин, 502' },
+        shortName: { ru: 'Сейфуллина', kk: 'Сейфуллин' },
+        fullLabel: { ru: 'Сейфуллина, 502 — 08:00 – 00:00', kk: 'Сейфуллин, 502 — 08:00 – 00:00' },
+        schedule: '08:00 – 00:00',
+        shiftTime: '09:00 – 18:00',
+      },
     ];
 
-    // Отзывы гостей
-    const guestReviews = [
-      {
-        id: 101,
-        type: 'positive',
-        guest: 'Анна В. • Стол №4',
-        time: '35 мин назад',
-        rating: 5,
-        text: 'Огромное спасибо бармену Алексею за авторский облепиховый грог — согрел моментально! И подача тартара была супербыстрой.',
-        tags: ['Бар', 'Скорость', 'Чаевые +600 ₽']
-      },
-      {
-        id: 102,
-        type: 'attention',
-        guest: 'Михаил Д. • Стол №11',
-        time: '2 часа назад',
-        rating: 3,
-        text: 'Стейк отличный, но второй бокал вина ждали почти 15 минут при полной посадке. Хотелось бы чуть быстрее.',
-        tags: ['Время ожидания', 'Пиковая загрузка']
-      },
-      {
-        id: 103,
-        type: 'positive',
-        guest: 'Екатерина К. • Барная стойка',
-        time: 'Вчера, 22:10',
-        rating: 5,
-        text: 'Очень уютный свет вечером, музыка не мешает разговаривать. Персонал дружелюбный и знает состав каждого коктейля.',
-        tags: ['Атмосфера', 'Знание меню']
-      },
-      {
-        id: 104,
-        type: 'positive',
-        guest: 'Дмитрий О. • Стол №7',
-        time: 'Вчера, 20:40',
-        rating: 5,
-        text: 'Предупредили про орехи в десерте и предложили отличную замену. Обязательно вернёмся!',
-        tags: ['Сервис', 'Забота о госте']
-      }
-    ];
-
-    // Рендер 5-дневного виджета расписания
-    function renderFiveDayWidget() {
-      const profile = roleProfiles[state.role];
-      document.getElementById('userAvatarSmall').textContent = profile.initials;
-      document.getElementById('headerUserName').textContent = profile.shortName;
-      document.getElementById('headerRoleBadge').textContent = profile.badge;
-
-      const todayShift = profile.schedule[0];
-      document.getElementById('headerShiftSummary').textContent = `Сегодня: ${todayShift.time.split(' (')[0]}`;
-
-      const grid = document.getElementById('fiveDayGrid');
-      grid.innerHTML = profile.schedule.map((item, idx) => {
-        const isSelected = idx === state.selectedDayIndex;
-        const baseClasses = isSelected
-          ? 'bg-white text-indigo-950 shadow-md scale-[1.03] ring-2 ring-amber-300'
-          : 'bg-white/15 hover:bg-white/25 text-white backdrop-blur-sm';
-        const subTextClass = isSelected ? 'text-indigo-700 font-bold' : 'text-indigo-100';
-
-        return `
-          <button onclick="selectDay(${idx})" class="flex flex-col items-center justify-between py-1.5 px-1 rounded-2xl transition-all duration-200 ${baseClasses}">
-            <span class="text-[10px] font-bold uppercase tracking-wide ${isSelected ? 'text-indigo-600' : 'text-indigo-200'}">${item.day}</span>
-            <span class="text-base my-0.5 leading-none">${item.icon}</span>
-            <span class="text-[10px] font-extrabold tracking-tight leading-none ${subTextClass}">${item.label}</span>
-          </button>
-        `;
-      }).join('');
-
-      updateSelectedDayBanner();
-    }
-
-    // Обновление плашки деталей выбранного дня под виджетом
-    function updateSelectedDayBanner() {
-      const profile = roleProfiles[state.role];
-      const item = profile.schedule[state.selectedDayIndex];
-      document.getElementById('selectedDayIcon').textContent = item.icon;
-      document.getElementById('selectedDayTitle').textContent = `${item.day}, ${item.date} • ${item.type === 'off' ? 'Выходной' : 'Смена'}`;
-
-      const tagEl = document.getElementById('selectedDayTag');
-      if (item.isToday) {
-        tagEl.textContent = 'Сегодня';
-        tagEl.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300';
-      } else if (item.type === 'off') {
-        tagEl.textContent = 'Отдых';
-        tagEl.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300';
-      } else {
-        tagEl.textContent = 'План';
-        tagEl.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300';
-      }
-
-      document.getElementById('selectedDaySub').textContent = `${item.time} • ${item.zone}`;
-    }
-
-    function selectDay(index) {
-      state.selectedDayIndex = index;
-      renderFiveDayWidget();
-    }
-
-    // Открыть подробности выбранной смены в модальном окне
-    function openSelectedShiftDetails() {
-      const profile = roleProfiles[state.role];
-      const item = profile.schedule[state.selectedDayIndex];
-      openModal(`
-        <div class="space-y-4">
-          <div class="flex items-center gap-3">
-            <div class="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-500/20 flex items-center justify-center text-2xl">${item.icon}</div>
-            <div>
-              <span class="text-xs font-semibold text-indigo-600 dark:text-indigo-400">${item.fullDay}</span>
-              <h3 class="text-base font-extrabold text-slate-900 dark:text-white">${item.time}</h3>
-            </div>
-          </div>
-          <div class="bg-slate-50 dark:bg-slate-800/80 rounded-2xl p-3.5 space-y-2.5 text-xs">
-            <div class="flex justify-between"><span class="text-slate-500">Позиция / Участок:</span><span class="font-bold text-slate-800 dark:text-slate-100">${item.zone}</span></div>
-            <div class="flex justify-between"><span class="text-slate-500">Команда на смене:</span><span class="font-semibold text-slate-800 dark:text-slate-100 text-right max-w-[60%]">${item.partner}</span></div>
-            <div class="flex justify-between"><span class="text-slate-500">Чек-ин по QR:</span><span class="font-semibold text-emerald-600 dark:text-emerald-400">За 15 мин до начала</span></div>
-          </div>
-          <button onclick="closeModal()" class="w-full py-3 rounded-2xl bg-indigo-600 text-white text-xs font-bold">Понятно</button>
-        </div>
-      `);
-    }
-
-    // Полное расписание на неделю
-    function openFullScheduleModal() {
-      const profile = roleProfiles[state.role];
-      const rows = profile.schedule.map(s => `
-        <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60">
-          <div class="flex items-center gap-3">
-            <span class="text-xl">${s.icon}</span>
-            <div>
-              <p class="text-xs font-bold text-slate-900 dark:text-white">${s.fullDay}</p>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">${s.zone}</p>
-            </div>
-          </div>
-          <span class="text-xs font-extrabold px-2.5 py-1 rounded-xl ${s.type === 'off' ? 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300' : 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'}">${s.label}</span>
-        </div>
-      `).join('');
-
-      openModal(`
-        <div class="space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">График смен (11 – 15 дек)</h3>
-            <span class="text-xs font-semibold text-indigo-600 dark:text-indigo-400">${profile.badge}</span>
-          </div>
-          <div class="space-y-2">${rows}</div>
-          <button onclick="closeModal()" class="w-full py-3 rounded-2xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-bold mt-2">Закрыть</button>
-        </div>
-      `);
-    }
-
-    // Рендер карточек информационного хаба
-    function renderFeed() {
-      const container = document.getElementById('feedCardsContainer');
-      const filtered = state.feedFilter === 'all'
-        ? feedItems
-        : feedItems.filter(i => i.category === state.feedFilter);
-
-      const unreadCount = feedItems.filter(i => !state.acknowledgedIds.has(i.id)).length;
-      const counterEl = document.getElementById('unreadCounter');
-      const dotEl = document.getElementById('navFeedDot');
-      if (unreadCount > 0) {
-        counterEl.textContent = `${unreadCount} новых`;
-        counterEl.classList.remove('hidden');
-        dotEl.classList.remove('hidden');
-      } else {
-        counterEl.textContent = 'Всё прочитано ✓';
-        dotEl.classList.add('hidden');
-      }
-
-      container.innerHTML = filtered.map(item => {
-        const isAck = state.acknowledgedIds.has(item.id);
-        return `
-          <article onclick="openFeedItem(${item.id})" class="cursor-pointer bg-white dark:bg-slate-800/95 rounded-2xl p-3.5 border ${isAck ? 'border-slate-200/70 dark:border-slate-700/70' : 'border-indigo-300 dark:border-indigo-500/50 ring-1 ring-indigo-500/10'} shadow-sm hover:shadow transition active:scale-[0.99]">
-            <div class="flex items-center justify-between gap-2 mb-1.5">
-              <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg ${item.badgeColor}">${item.badge}</span>
-              <div class="flex items-center gap-1.5">
-                <span class="text-[10px] text-slate-400">${item.time}</span>
-                ${!isAck ? '<span class="w-2 h-2 rounded-full bg-indigo-600"></span>' : '<span class="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">✓</span>'}
-              </div>
-            </div>
-            <div class="flex items-start gap-2.5">
-              <div class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-700/80 flex items-center justify-center text-lg shrink-0 mt-0.5">
-                ${item.icon}
-              </div>
-              <div class="flex-1 min-w-0">
-                <h3 class="text-xs font-extrabold text-slate-900 dark:text-white leading-snug">${item.title}</h3>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">${item.summary}</p>
-              </div>
-            </div>
-          </article>
-        `;
-      }).join('');
-    }
-
-    function filterFeed(cat) {
-      state.feedFilter = cat;
-      document.querySelectorAll('.feed-filter-btn').forEach(btn => {
-        if (btn.dataset.filter === cat) {
-          btn.className = 'feed-filter-btn shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 dark:bg-indigo-600 text-white shadow-sm transition';
-        } else {
-          btn.className = 'feed-filter-btn shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition';
-        }
-      });
-      renderFeed();
-    }
-
-    function openFeedItem(id) {
-      const item = feedItems.find(i => i.id === id);
-      if (!item) return;
-      const isAck = state.acknowledgedIds.has(id);
-
-      openModal(`
-        <div class="space-y-4">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold px-2.5 py-1 rounded-lg ${item.badgeColor}">${item.badge}</span>
-            <span class="text-xs text-slate-400">${item.time}</span>
-          </div>
-          <div class="flex items-center gap-3">
-            <span class="text-3xl">${item.icon}</span>
-            <h3 class="text-base font-extrabold text-slate-900 dark:text-white leading-snug">${item.title}</h3>
-          </div>
-          ${item.details}
-          <button onclick="acknowledgeItem(${item.id})" class="w-full py-3 rounded-2xl text-xs font-bold transition flex items-center justify-center gap-2 ${isAck ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-indigo-600 text-white shadow-md hover:bg-indigo-700'}">
-            <span>${isAck ? '✓ Вы уже ознакомились' : 'Ознакомлен с информацией'}</span>
-          </button>
-        </div>
-      `);
-    }
-
-    function acknowledgeItem(id) {
-      state.acknowledgedIds.add(id);
-      renderFeed();
-      closeModal();
-      showToast('Отметка «Ознакомлен» сохранена');
-    }
-
-    // Рендер статистики под выбранную роль
-    function renderStats() {
-      const container = document.getElementById('statsContent');
-
-      if (state.role === 'waiter') {
-        container.innerHTML = `
-          <!-- Личные продажи и чаевые (Официант / Бармен) -->
-          <div class="grid grid-cols-2 gap-2.5">
-            <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700">
-              <span class="text-[11px] text-slate-500 dark:text-slate-400">Личная выручка</span>
-              <div class="text-xl font-extrabold text-slate-900 dark:text-white mt-1">48 650 ₽</div>
-              <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">+14% к прошлой Пт</span>
-            </div>
-            <div class="bg-gradient-to-br from-emerald-500 to-teal-600 p-3.5 rounded-2xl text-white shadow-sm">
-              <span class="text-[11px] text-emerald-100">Чаевые за смену</span>
-              <div class="text-xl font-extrabold mt-1">4 320 ₽</div>
-              <span class="text-[11px] text-emerald-100 font-medium">СБП: 2 900 ₽ • Нал: 1 420 ₽</span>
-            </div>
-          </div>
-
-          <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <div class="flex justify-between items-center">
-              <span class="text-xs font-bold text-slate-800 dark:text-white">Выполнение KPI смены</span>
-              <span class="text-xs font-extrabold text-indigo-600 dark:text-indigo-400">86%</span>
-            </div>
-            <!-- Прогресс-бары -->
-            <div class="space-y-2.5 text-xs">
-              <div>
-                <div class="flex justify-between text-[11px] mb-1">
-                  <span class="text-slate-500 dark:text-slate-400">Средний чек (цель 2 100 ₽)</span>
-                  <span class="font-bold text-slate-800 dark:text-slate-100">2 315 ₽</span>
-                </div>
-                <div class="w-full h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
-                  <div class="h-full bg-indigo-600 rounded-full" style="width: 92%"></div>
-                </div>
-              </div>
-              <div>
-                <div class="flex justify-between text-[11px] mb-1">
-                  <span class="text-slate-500 dark:text-slate-400">Продажи зимнего меню (цель 10)</span>
-                  <span class="font-bold text-slate-800 dark:text-slate-100">8 из 10 шт.</span>
-                </div>
-                <div class="w-full h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
-                  <div class="h-full bg-amber-500 rounded-full" style="width: 80%"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700 flex items-center justify-between">
-            <div>
-              <p class="text-xs font-bold text-slate-800 dark:text-white">Закрытых столов / чеков</p>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Среднее время подачи напитков: 4 мин</p>
-            </div>
-            <span class="text-lg font-extrabold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 px-3 py-1.5 rounded-xl">21 чек</span>
-          </div>
-        `;
-      } else if (state.role === 'manager') {
-        container.innerHTML = `
-          <!-- Сводка по всему ресторану для Менеджера / Управляющего -->
-          <div class="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-4 rounded-2xl shadow-md">
-            <div class="flex justify-between items-start">
-              <div>
-                <span class="text-[11px] text-indigo-200">Общая выручка ресторана</span>
-                <div class="text-2xl font-extrabold mt-0.5">342 800 ₽</div>
-              </div>
-              <span class="text-[11px] font-bold bg-emerald-500/20 text-emerald-300 px-2 py-1 rounded-lg">План: 91%</span>
-            </div>
-            <div class="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-white/10 text-center">
-              <div>
-                <span class="text-[10px] text-indigo-200 block">Гостей</span>
-                <span class="text-xs font-extrabold">148 чел.</span>
-              </div>
-              <div>
-                <span class="text-[10px] text-indigo-200 block">Ср. чек</span>
-                <span class="text-xs font-extrabold">2 316 ₽</span>
-              </div>
-              <div>
-                <span class="text-[10px] text-indigo-200 block">ФОТ / Выручка</span>
-                <span class="text-xs font-extrabold text-emerald-300">18.4%</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700 space-y-2.5">
-            <h3 class="text-xs font-bold text-slate-800 dark:text-white">Лидеры смены по продажам</h3>
-            <div class="space-y-2 text-xs">
-              <div class="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-700">
-                <span>1. Марина С. (Зал)</span>
-                <span class="font-bold text-slate-900 dark:text-white">84 200 ₽</span>
-              </div>
-              <div class="flex items-center justify-between py-1 border-b border-slate-100 dark:border-slate-700">
-                <span>2. Алексей К. (Бар)</span>
-                <span class="font-bold text-slate-900 dark:text-white">48 650 ₽</span>
-              </div>
-              <div class="flex items-center justify-between py-1">
-                <span>3. Кирилл Т. (Зал)</span>
-                <span class="font-bold text-slate-900 dark:text-white">45 900 ₽</span>
-              </div>
-            </div>
-          </div>
-        `;
-      } else {
-        // Повар / Кухня
-        container.innerHTML = `
-          <div class="grid grid-cols-2 gap-2.5">
-            <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700">
-              <span class="text-[11px] text-slate-500 dark:text-slate-400">Отдано блюд</span>
-              <div class="text-xl font-extrabold text-slate-900 dark:text-white mt-1">184 порц.</div>
-              <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">Без возвратов</span>
-            </div>
-            <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700">
-              <span class="text-[11px] text-slate-500 dark:text-slate-400">Ср. время отдачи</span>
-              <div class="text-xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-1">12.4 мин</div>
-              <span class="text-[11px] text-slate-500 dark:text-slate-400">Норматив: до 15 мин</span>
-            </div>
-          </div>
-
-          <div class="bg-white dark:bg-slate-800 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-700 space-y-2">
-            <h3 class="text-xs font-bold text-slate-800 dark:text-white">Топ блюд на раздаче сегодня</h3>
-            <div class="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-              <div class="flex justify-between"><span>• Стейк Рибай с перечным соусом</span><b>29 порц.</b></div>
-              <div class="flex justify-between"><span>• Тартар из говядины с трюфелем</span><b>24 порц.</b></div>
-              <div class="flex justify-between"><span>• Том Ям с креветками</span><b>21 порц.</b></div>
-            </div>
-          </div>
-        `;
-      }
-    }
-
-    // Рендер отзывов гостей
-    function renderReviews() {
-      const container = document.getElementById('reviewsContainer');
-      const list = state.reviewFilter === 'all'
-        ? guestReviews
-        : guestReviews.filter(r => r.type === state.reviewFilter);
-
-      container.innerHTML = list.map(rev => {
-        const stars = '★'.repeat(rev.rating) + '☆'.repeat(5 - rev.rating);
-        const isWarn = rev.type === 'attention';
-        return `
-          <div class="bg-white dark:bg-slate-800 rounded-2xl p-3.5 border ${isWarn ? 'border-amber-300 dark:border-amber-500/40' : 'border-slate-200/80 dark:border-slate-700'} shadow-sm space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-slate-900 dark:text-white">${rev.guest}</span>
-              <span class="text-xs font-bold text-amber-500 tracking-tighter">${stars}</span>
-            </div>
-            <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">«${rev.text}»</p>
-            <div class="flex items-center justify-between pt-1">
-              <div class="flex flex-wrap gap-1">
-                ${rev.tags.map(t => `<span class="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">${t}</span>`).join('')}
-              </div>
-              <span class="text-[10px] text-slate-400 shrink-0">${rev.time}</span>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-
-    function filterReviews(type) {
-      state.reviewFilter = type;
-      document.querySelectorAll('.rev-filter-btn').forEach(btn => {
-        if (btn.dataset.rev === type) {
-          btn.className = 'rev-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 dark:bg-indigo-600 text-white';
-        } else {
-          btn.className = 'rev-filter-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700';
-        }
-      });
-      renderReviews();
-    }
-
-    // Обновление вкладки Профиль под роль
-    function renderProfile() {
-      const profile = roleProfiles[state.role];
-      document.getElementById('profileAvatar').textContent = profile.initials;
-      document.getElementById('profileName').textContent = profile.name;
-      document.getElementById('profilePosition').textContent = profile.position;
-      document.getElementById('profileHours').textContent = profile.hours;
-      document.getElementById('profileRate').textContent = profile.rate;
-    }
-
-    // Переключение нижних вкладок
-    function switchTab(tabName) {
-      state.activeTab = tabName;
-      ['feed', 'stats', 'reviews', 'profile'].forEach(t => {
-        const el = document.getElementById(`tab-${t}`);
-        if (t === tabName) el.classList.remove('hidden');
-        else el.classList.add('hidden');
-      });
-
-      document.querySelectorAll('.nav-btn').forEach(btn => {
-        if (btn.dataset.tab === tabName) {
-          btn.classList.remove('text-slate-400', 'dark:text-slate-500');
-          btn.classList.add('text-indigo-600', 'dark:text-indigo-400');
-        } else {
-          btn.classList.add('text-slate-400', 'dark:text-slate-500');
-          btn.classList.remove('text-indigo-600', 'dark:text-indigo-400');
-        }
-      });
-    }
-
-    // Переключение роли сотрудника (демо-контроллер сверху)
-    function setRole(role) {
-      state.role = role;
-      state.selectedDayIndex = 0;
-
-      // Обновляем кнопки переключателя ролей
-      document.querySelectorAll('.role-btn').forEach(btn => {
-        if (btn.dataset.role === role) {
-          btn.className = 'role-btn py-1.5 px-2 rounded-lg text-xs font-semibold transition-all bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm';
-        } else {
-          btn.className = 'role-btn py-1.5 px-2 rounded-lg text-xs font-medium transition-all text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white';
-        }
-      });
-
-      // Отзывы гостей доступны только официантам, барменам и менеджерам (скрываем для повара)
-      const reviewsNavBtn = document.getElementById('navReviewsBtn');
-      if (role === 'cook') {
-        reviewsNavBtn.classList.add('hidden');
-        if (state.activeTab === 'reviews') switchTab('feed');
-      } else {
-        reviewsNavBtn.classList.remove('hidden');
-      }
-
-      renderFiveDayWidget();
-      renderStats();
-      renderProfile();
-    }
-
-    // Переключение светлой и темной темы (Кухня / Полумрак зала)
-    function toggleTheme() {
-      const html = document.documentElement;
-      const isDark = html.classList.toggle('dark');
-      document.getElementById('themeIcon').textContent = isDark ? '☀️' : '🌙';
-      document.getElementById('themeLabel').textContent = isDark ? 'Светлая (Кухня)' : 'Полумрак зала';
-    }
-
-    // Управление модальным окном
-    function openModal(htmlContent) {
-      document.getElementById('modalBody').innerHTML = htmlContent;
-      document.getElementById('modalBackdrop').classList.remove('hidden');
-    }
-
-    function closeModal() {
-      document.getElementById('modalBackdrop').classList.add('hidden');
-    }
-
-    // Уведомление (Toast)
-    let toastTimer;
-    function showToast(msg) {
-      const box = document.getElementById('toastBox');
-      box.textContent = msg;
-      box.classList.remove('hidden');
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => box.classList.add('hidden'), 2400);
-    }
-
-    // Инициализация при загрузке
-    window.onload = function () {
-      renderFiveDayWidget();
-      renderFeed();
-      renderStats();
-      renderReviews();
-      renderProfile();
+    /* =====================================================================
+       МОИ СМЕНЫ: ИЗ ССЫЛКИ БОТА, БЕЗ БОТА — ПРИМЕР
+    ===================================================================== */
+    const WD_FULL = {
+      ru: ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'],
+      kk: ['Жексенбі', 'Дүйсенбі', 'Сейсенбі', 'Сәрсенбі', 'Бейсенбі', 'Жұма', 'Сенбі'],
     };
-  </script>
+    const WD_SHORT = {
+      ru: ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'],
+      kk: ['Жк', 'Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб'],
+    };
+    const MONTH_SHORT = {
+      ru: ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'],
+      kk: ['қаң', 'ақп', 'нау', 'сәу', 'мам', 'мау', 'шіл', 'там', 'қыр', 'қаз', 'қар', 'жел'],
+    };
+    const MONTH_FULL = {
+      ru: ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'],
+      kk: ['Қаңтар', 'Ақпан', 'Наурыз', 'Сәуір', 'Мамыр', 'Маусым', 'Шілде', 'Тамыз', 'Қыркүйек', 'Қазан', 'Қараша', 'Желтоқсан'],
+    };
 
-  <!-- ===================================================================== -->
-  <!-- ПОДКЛЮЧЕНИЕ К БОТУ (11.12): настоящие смены на 5 дней из ссылки кнопки -->
-  <!-- Бот кладёт в ссылку только даты и время: ?t=ГГГГММДД&s=ГГГГММДД:09001800,ГГГГММДД:X,…  -->
-  <!-- (X — выходной, U — время записано по-старому). Имён, ролей и ID в ссылке нет.          -->
-  <!-- Открыли страницу не из бота — остаётся демо с выдуманными сменами.                     -->
-  <!-- ===================================================================== -->
-  <script>
-    (function () {
-      const tg = window.Telegram && window.Telegram.WebApp;
-      if (tg) { tg.ready(); tg.expand(); }
+    const tg = window.Telegram && window.Telegram.WebApp;
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const ymd = (d) => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+    const parseYmd = (v) => new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8));
+    const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    const dayShort = (d) => `${WD_SHORT[state.lang][d.getDay()]}, ${d.getDate()} ${MONTH_SHORT[state.lang][d.getMonth()]}`;
+    const dayFull = (d) => `${WD_FULL[state.lang][d.getDay()]}, ${d.getDate()} ${MONTH_SHORT[state.lang][d.getMonth()]}`;
 
-      const qs = new URLSearchParams(location.search);
-      const t = qs.get('t');
-      if (!/^\d{8}$/.test(t || '')) return;
+    const DAYS_AHEAD = 62;       // бот присылает смены на 62 дня вперёд
+    const CARDS_MAX = 8;
 
-      const codes = {};
-      (qs.get('s') || '').split(',').forEach(item => {
+    const now = new Date();
+    const deviceToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const SHIFTS = {};           // 'ГГГГММДД' -> '09001800' | 'X' | 'U'
+    const qs = new URLSearchParams(location.search);
+    const FROM_BOT = /^\d{8}$/.test(qs.get('t') || '');
+    let linkDay = deviceToday;   // когда бот собрал ссылку
+    let today = deviceToday;
+
+    if (FROM_BOT) {
+      linkDay = parseYmd(qs.get('t'));
+      if (deviceToday < addDays(linkDay, -1) || deviceToday > addDays(linkDay, DAYS_AHEAD)) today = linkDay;
+      (qs.get('s') || '').split(',').forEach((item) => {
         const [day, code] = item.split(':');
-        if (/^\d{8}$/.test(day || '') && /^(\d{8}|X|U)$/.test(code || '')) codes[day] = code;
+        if (/^\d{8}$/.test(day || '') && /^(\d{8}|X|U)$/.test(code || '')) SHIFTS[day] = code;
       });
+    } else {
+      [-6, -5, -3, -2, 0, 1, 2, 5, 8].forEach((n) => { SHIFTS[ymd(addDays(today, n))] = '09001800'; });
+      [4, 7].forEach((n) => { SHIFTS[ymd(addDays(today, n))] = '10001900'; });
+    }
 
-      const DAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-      const DAYS_FULL = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
-      const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-      const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-      const pad = n => String(n).padStart(2, '0');
-      const start = new Date(+t.slice(0, 4), +t.slice(4, 6) - 1, +t.slice(6, 8));
+    function shiftOn(date) {
+      const code = SHIFTS[ymd(date)];
+      if (!code) return { kind: 'none' };
+      if (code === 'X') return { kind: 'off' };
+      if (code === 'U') return { kind: 'work', time: I18N[state.lang].timeInChat, length: '' };
+      const h1 = +code.slice(0, 2), m1 = +code.slice(2, 4), h2 = +code.slice(4, 6), m2 = +code.slice(6, 8);
+      let mins = h2 * 60 + m2 - (h1 * 60 + m1);
+      if (mins <= 0) mins += 24 * 60;                      // ночная смена — через полночь
+      const t = I18N[state.lang];
+      const h = Math.floor(mins / 60), m = mins % 60;
+      return {
+        kind: 'work',
+        time: `${pad2(h1)}:${pad2(m1)}\u00a0–\u2060\u00a0${pad2(h2)}:${pad2(m2)}`,
+        length: `${h} ${t.sheets.hoursUnit}${m ? ` ${m} ${t.minutes}` : ''}`,
+      };
+    }
 
-      const schedule = [];
-      for (let i = 0; i < 5; i++) {
-        const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-        const code = codes[`${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`];
-        const base = {
-          day: DAYS[d.getDay()],
-          date: `${d.getDate()} ${MONTHS[d.getMonth()]}`,
-          fullDay: `${DAYS_FULL[d.getDay()]}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`,
-          isToday: i === 0,
-          zone: 'Смена из бота',
-          partner: '—',
-        };
-        if (code && /^\d{8}$/.test(code)) {
-          const h1 = +code.slice(0, 2), m1 = +code.slice(2, 4), h2 = +code.slice(4, 6), m2 = +code.slice(6, 8);
-          let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
-          if (mins <= 0) mins += 24 * 60;                                 // ночная смена — через полночь
-          const h = Math.floor(mins / 60), m = mins % 60;
-          const kind = h1 < 11 ? ['morning', '🌅'] : h1 < 15 ? ['day', '☀️'] : ['evening', '🌙'];
-          schedule.push({ ...base, type: kind[0], icon: kind[1],
-            label: `${pad(h1)}–${pad(h2)}`,
-            time: `${pad(h1)}:${pad(m1)} – ${pad(h2)}:${pad(m2)} (${h} ч${m ? ' ' + m + ' мин' : ''})` });
-        } else if (code === 'X') {
-          schedule.push({ ...base, type: 'off', icon: '🛋️', label: 'Вых', time: 'Выходной день', zone: 'Отдых' });
-        } else if (code === 'U') {
-          schedule.push({ ...base, type: 'day', icon: '📅', label: 'Смена', time: 'Время — в чате бота' });
-        } else {
-          schedule.push({ ...base, type: 'off', icon: '➖', label: '—', time: 'Смена не назначена', zone: '—' });
-        }
+    function upcomingShifts(fromOffset, daysAhead) {
+      const list = [];
+      for (let n = fromOffset; n <= daysAhead; n++) {
+        const date = addDays(today, n);
+        const shift = shiftOn(date);
+        if (shift.kind === 'work') list.push({ n, date, ...shift });
+      }
+      return list;
+    }
+
+    /* =====================================================================
+       ДАННЫЕ СОТРУДНИКОВ («КТО НА СМЕНЕ», «ОПОЗДАНИЯ», «ТАБЕЛЬ»)
+    ===================================================================== */
+    const TEAM_SHIFTS_DATA = [
+      {
+        id: 'ts-1',
+        name: { ru: 'Айгерим К.', kk: 'Әйгерім Қ.' },
+        initials: 'АК',
+        avatarBg: 'bg-blue-100 text-[#0066FF]',
+        role: { ru: 'Старший администратор', kk: 'Аға әкімші' },
+        planTime: '09:00 – 18:00',
+        status: 'onShift',
+        arrivedAt: '08:54',
+        lateMinutes: 0,
+        breakTime: '13:00 – 14:00',
+        branchId: 'gagarina',
+        weekPlanHours: 40,
+        weekFactHours: 32,
+        shiftsCount: 4,
+      },
+      {
+        id: 'ts-2',
+        name: { ru: 'Данияр С.', kk: 'Данияр С.' },
+        initials: 'ДС',
+        avatarBg: 'bg-emerald-100 text-[#16A34A]',
+        role: { ru: 'Оператор смены', kk: 'Ауысым операторы' },
+        planTime: '09:00 – 18:00',
+        status: 'onShift',
+        arrivedAt: '08:58',
+        lateMinutes: 0,
+        breakTime: '13:30 – 14:30',
+        branchId: 'gagarina',
+        weekPlanHours: 40,
+        weekFactHours: 31.5,
+        shiftsCount: 4,
+      },
+      {
+        id: 'ts-3',
+        name: { ru: 'Мадина Т.', kk: 'Мәдина Т.' },
+        initials: 'МТ',
+        avatarBg: 'bg-amber-100 text-amber-800',
+        role: { ru: 'Специалист зала', kk: 'Зал маманы' },
+        planTime: '09:00 – 18:00',
+        status: 'late',
+        arrivedAt: '09:14',
+        lateMinutes: 14,
+        breakTime: '14:00 – 15:00',
+        branchId: 'gagarina',
+        weekPlanHours: 40,
+        weekFactHours: 29.5,
+        shiftsCount: 4,
+      },
+      {
+        id: 'ts-4',
+        name: { ru: 'Ерлан Б.', kk: 'Ерлан Б.' },
+        initials: 'ЕБ',
+        avatarBg: 'bg-purple-100 text-purple-700',
+        role: { ru: 'Координатор', kk: 'Үйлестіруші' },
+        planTime: '10:00 – 19:00',
+        status: 'onShift',
+        arrivedAt: '09:52',
+        lateMinutes: 0,
+        breakTime: '14:30 – 15:30',
+        branchId: 'gagarina',
+        weekPlanHours: 36,
+        weekFactHours: 27,
+        shiftsCount: 3,
+      },
+      {
+        id: 'ts-5',
+        name: { ru: 'Аружан Н.', kk: 'Аружан Н.' },
+        initials: 'АН',
+        avatarBg: 'bg-rose-100 text-[#DC2626]',
+        role: { ru: 'Специалист смены', kk: 'Ауысым маманы' },
+        planTime: '08:00 – 17:00',
+        status: 'late',
+        arrivedAt: '08:21',
+        lateMinutes: 21,
+        breakTime: '12:30 – 13:30',
+        branchId: 'abaya',
+        weekPlanHours: 40,
+        weekFactHours: 30,
+        shiftsCount: 4,
+      },
+      {
+        id: 'ts-6',
+        name: { ru: 'Тимур Ж.', kk: 'Тимур Ж.' },
+        initials: 'ТЖ',
+        avatarBg: 'bg-sky-100 text-sky-700',
+        role: { ru: 'Старший смены', kk: 'Ауысым ағасы' },
+        planTime: '09:00 – 18:00',
+        status: 'completed',
+        arrivedAt: '08:55',
+        lateMinutes: 0,
+        breakTime: '13:00 – 14:00',
+        branchId: 'dostyk',
+        weekPlanHours: 40,
+        weekFactHours: 40,
+        shiftsCount: 5,
+      },
+    ];
+
+    /* =====================================================================
+       СОСТОЯНИЕ ПРИЛОЖЕНИЯ (STATE)
+    ===================================================================== */
+    const state = {
+      lang: 'ru', // 'ru' | 'kk'
+      role: 'staff', // 'manager' | 'staff' — переключатель-пример в профиле
+      branchId: 'gagarina',
+      activeFilter: 'myShifts', // 'myShifts' | 'onShift' | 'late' | 'timesheet'
+      searchOpen: false,
+      searchQuery: '',
+      // Статус текущей смены пользователя: 'not_started' | 'active' | 'finished'
+      shiftStatus: 'not_started',
+      clockInTime: null,
+      clockOutTime: null,
+      selectedCalendarDay: today.getDate(),
+      toastTimer: null,
+    };
+
+    /* =====================================================================
+       ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+    ===================================================================== */
+    function getBranch(id) {
+      return BRANCHES.find((b) => b.id === id) || BRANCHES[0];
+    }
+
+    function getCurrentFormattedTime() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      return `${hh}:${mm}`;
+    }
+
+    function pluralizeRu(count, forms) {
+      const mod10 = count % 10;
+      const mod100 = count % 100;
+      if (mod10 === 1 && mod100 !== 11) return `${count} ${forms[0]}`;
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return `${count} ${forms[1]}`;
+      return `${count} ${forms[2]}`;
+    }
+
+    function formatCount(count, categoryKey) {
+      const t = I18N[state.lang];
+      const forms = t.countUnits[categoryKey];
+      if (state.lang === 'ru') {
+        return pluralizeRu(count, forms);
+      }
+      return `${count} ${forms[0]}`;
+    }
+
+    function showToast(message, color = '#16A34A') {
+      const toastEl = document.getElementById('toast');
+      const msgEl = document.getElementById('toast-message');
+      const dotEl = document.getElementById('toast-dot');
+
+      msgEl.textContent = message;
+      dotEl.style.backgroundColor = color;
+
+      toastEl.classList.remove('opacity-0', 'translate-y-3');
+      toastEl.classList.add('opacity-100', 'translate-y-0');
+
+      if (state.toastTimer) clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => {
+        toastEl.classList.add('opacity-0', 'translate-y-3');
+        toastEl.classList.remove('opacity-100', 'translate-y-0');
+      }, 2800);
+    }
+
+    /* =====================================================================
+       УПРАВЛЕНИЕ ИНТЕРФЕЙСОМ И ПЕРЕРИСОВКА
+    ===================================================================== */
+    function renderAll() {
+      const t = I18N[state.lang];
+      const branch = getBranch(state.branchId);
+
+      // Header
+      document.getElementById('header-branch-name').textContent = branch.headerName[state.lang];
+      document.getElementById('btn-lang-toggle').textContent = t.langToggle;
+      document.getElementById('search-input').placeholder = t.searchPlaceholder;
+      document.getElementById('role-dot').style.display = state.role === 'manager' ? 'block' : 'none';
+
+      // Hero-блок
+      document.getElementById('hero-label').textContent = t.currentShift;
+      document.getElementById('hero-date-chip').textContent = dayFull(today);
+      const todayShift = shiftOn(today);
+      document.getElementById('hero-shift-title').textContent =
+        todayShift.kind === 'work' ? todayShift.time : todayShift.kind === 'off' ? t.offToday : t.noShiftToday;
+      document.getElementById('btn-hero-details').textContent = t.details;
+
+      const statusDot = document.getElementById('hero-status-dot');
+      const statusText = document.getElementById('hero-status-text');
+      const actionBtn = document.getElementById('btn-clock-action');
+      const actionLabel = document.getElementById('btn-clock-label');
+
+      if (state.shiftStatus === 'not_started') {
+        statusDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+        statusText.textContent = FROM_BOT ? t.qrHint : t.notOnShift;
+        actionBtn.className = 'flex-1 h-12 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.98] transition-all font-semibold text-[15px] text-white flex items-center justify-center gap-2 shadow-md';
+        actionLabel.textContent = t.clockIn;
+      } else if (state.shiftStatus === 'active') {
+        statusDot.className = 'w-2.5 h-2.5 rounded-full bg-[#16A34A] status-pulse';
+        statusText.textContent =
+          state.lang === 'ru'
+            ? `${t.onShiftSince} ${state.clockInTime}`
+            : `${state.clockInTime}-${t.onShiftSince}`;
+        actionBtn.className = 'flex-1 h-12 rounded-2xl bg-[#DC2626] hover:bg-red-700 active:scale-[0.98] transition-all font-semibold text-[15px] text-white flex items-center justify-center gap-2 shadow-md';
+        actionLabel.textContent = t.clockOut;
+      } else {
+        statusDot.className = 'w-2.5 h-2.5 rounded-full bg-[#16A34A]';
+        statusText.textContent = `${t.shiftCompletedToday} ${state.clockOutTime}`;
+        actionBtn.className = 'flex-1 h-12 rounded-2xl bg-white/15 hover:bg-white/20 active:scale-[0.98] transition-all font-semibold text-[15px] text-white flex items-center justify-center gap-2';
+        actionLabel.textContent = t.shiftDoneBtn;
       }
 
-      Object.values(roleProfiles).forEach(p => {
-        p.schedule = schedule;
-        p.shortName = 'Мои смены';
-        p.initials = '👤';
-        p.badge = 'из бота';
+      // Синий инфо-баннер
+      document.getElementById('banner-badge-text').textContent = t.bannerBadge;
+      const next = upcomingShifts(1, DAYS_AHEAD)[0];
+      document.getElementById('banner-title').textContent = next
+        ? `${t.nextShift}: ${next.n === 1 ? t.tomorrow.toLowerCase() : dayShort(next.date)}, ${next.time}`
+        : t.noNextShift;
+      document.getElementById('banner-subtitle').textContent = `${t.weekCount} ${upcomingShifts(0, 6).length}`;
+      document.getElementById('banner-btn-text').textContent = t.openCalendar;
+
+      // Фильтры и сетка карточек
+      renderFilterPills();
+      renderCardsSection();
+    }
+
+    function renderFilterPills() {
+      const t = I18N[state.lang];
+      const container = document.getElementById('filter-pills');
+
+      const availableFilters = [
+        { key: 'myShifts', label: t.filters.myShifts },
+        { key: 'onShift', label: t.filters.onShift },
+      ];
+
+      if (state.role === 'manager') {
+        availableFilters.push({ key: 'late', label: t.filters.late });
+        availableFilters.push({ key: 'timesheet', label: t.filters.timesheet });
+      } else if (state.activeFilter === 'late' || state.activeFilter === 'timesheet') {
+        state.activeFilter = 'myShifts';
+      }
+
+      container.innerHTML = availableFilters
+        .map((item) => {
+          const isActive = state.activeFilter === item.key;
+          const classes = isActive
+            ? 'bg-[#0066FF] text-white shadow-sm'
+            : 'bg-white text-[#111827] hover:bg-slate-100 shadow-sm border border-slate-200/60';
+          return `
+            <button
+              type="button"
+              onclick="selectFilter('${item.key}')"
+              class="${classes} px-4 py-2.5 rounded-full text-[13.5px] font-semibold whitespace-nowrap transition-all active:scale-95"
+            >
+              ${item.label}
+            </button>
+          `;
+        })
+        .join('');
+    }
+
+    function renderCardsSection() {
+      const t = I18N[state.lang];
+      const grid = document.getElementById('cards-grid');
+      const emptyEl = document.getElementById('empty-state');
+      const titleEl = document.getElementById('section-title');
+      const countEl = document.getElementById('section-count');
+      const q = state.searchQuery.trim().toLowerCase();
+
+      titleEl.textContent = t.sectionTitles[state.activeFilter];
+      document.getElementById('empty-state-title').textContent = t.emptyTitle;
+      document.getElementById('empty-state-desc').textContent = t.emptyDesc;
+
+      const noteEl = document.getElementById('section-note');
+      const stale = FROM_BOT && linkDay < today;
+      const note =
+        state.activeFilter !== 'myShifts' || !FROM_BOT
+          ? t.exampleNote
+          : stale
+          ? `${t.staleNote} ${dayShort(linkDay)}. ${t.staleHint}`
+          : '';
+      noteEl.textContent = note;
+      noteEl.classList.toggle('hidden', !note);
+
+      if (state.activeFilter === 'myShifts') {
+        grid.className = 'grid grid-cols-2 gap-3';
+        const filtered = upcomingShifts(0, DAYS_AHEAD)
+          .filter((item) => !q || dayFull(item.date).toLowerCase().includes(q) || dayShort(item.date).toLowerCase().includes(q) || item.time.includes(q))
+          .slice(0, CARDS_MAX);
+        if (!q) {
+          document.getElementById('empty-state-title').textContent = t.noShiftsTitle;
+          document.getElementById('empty-state-desc').textContent = t.noShiftsDesc;
+        }
+
+        countEl.textContent = formatCount(filtered.length, 'shifts');
+
+        if (filtered.length === 0) {
+          grid.innerHTML = '';
+          emptyEl.classList.remove('hidden');
+          return;
+        }
+        emptyEl.classList.add('hidden');
+
+        grid.innerHTML = filtered
+          .map((item) => {
+            const isToday = item.n === 0;
+            const badgeStyle = isToday ? 'bg-emerald-50 text-[#16A34A]' : 'bg-blue-50 text-[#0066FF]';
+            const badgeText = isToday ? t.today : item.n === 1 ? t.tomorrow : t.planned;
+
+            return `
+              <div
+                onclick="openMyShiftDetails(${item.n})"
+                class="bg-white rounded-[16px] p-3.5 shadow-card hover:shadow-cardHover active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[132px]"
+              >
+                <div>
+                  <!-- Верхняя строка: иконка смены + компактный статус-бейдж -->
+                  <div class="flex items-start justify-between gap-1.5 mb-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-blue-50 text-[#0066FF] flex items-center justify-center shrink-0">
+                      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="4" width="18" height="18" rx="3"/>
+                        <line x1="16" y1="2" x2="16" y2="6"/>
+                        <line x1="8" y1="2" x2="8" y2="6"/>
+                        <line x1="3" y1="10" x2="21" y2="10"/>
+                      </svg>
+                    </div>
+                    <span class="${badgeStyle} text-[11px] font-semibold px-2 py-0.5 rounded-full leading-tight">
+                      ${badgeText}
+                    </span>
+                  </div>
+
+                  <!-- Заголовок: день недели с заглавной буквы -->
+                  <h4 class="text-[14px] font-bold text-[#111827] leading-snug mb-1">
+                    ${dayShort(item.date)}
+                  </h4>
+
+                  <!-- Плановое время смены -->
+                  <p class="text-[12.5px] font-medium text-slate-600">
+                    ${item.time}
+                  </p>
+                </div>
+
+                <!-- Нижняя строка: фактическая отметка + кнопка-стрелка -->
+                <div class="flex items-center justify-between pt-2.5 mt-2 border-t border-slate-100">
+                  <span class="text-[11.5px] font-medium text-slate-500 truncate">
+                    ${item.length}
+                  </span>
+                  <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="9 18 15 12 9 6"/>
+                    </svg>
+                  </span>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        return;
+      }
+
+      if (state.activeFilter === 'onShift' || state.activeFilter === 'late') {
+        grid.className = 'grid grid-cols-2 gap-3';
+        const filtered = TEAM_SHIFTS_DATA.filter((emp) => {
+          const matchesTab =
+            state.activeFilter === 'onShift'
+              ? emp.status === 'onShift' || emp.status === 'late'
+              : emp.status === 'late';
+          if (!matchesTab) return false;
+          if (!q) return true;
+          const empName = emp.name[state.lang].toLowerCase();
+          const bName = getBranch(emp.branchId).shortName[state.lang].toLowerCase();
+          return empName.includes(q) || bName.includes(q) || emp.arrivedAt.includes(q);
+        });
+
+        countEl.textContent = formatCount(filtered.length, 'staff');
+
+        if (filtered.length === 0) {
+          grid.innerHTML = '';
+          emptyEl.classList.remove('hidden');
+          return;
+        }
+        emptyEl.classList.add('hidden');
+
+        grid.innerHTML = filtered
+          .map((emp) => {
+            const isLate = emp.status === 'late';
+            const badgeStyle = isLate
+              ? 'bg-orange-50 text-[#EA580C]'
+              : 'bg-emerald-50 text-[#16A34A]';
+            const badgeText = isLate ? `+${emp.lateMinutes} ${t.minutes}` : t.statuses.onShift;
+            const branchShort = getBranch(emp.branchId).shortName[state.lang];
+
+            return `
+              <div
+                onclick="openEmployeeShiftDetails('${emp.id}')"
+                class="bg-white rounded-[16px] p-3.5 shadow-card hover:shadow-cardHover active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[132px]"
+              >
+                <div>
+                  <!-- Верхняя строка: аватар с инициалами + компактный статус-бейдж -->
+                  <div class="flex items-start justify-between gap-1.5 mb-2.5">
+                    <div class="w-9 h-9 rounded-full ${emp.avatarBg} text-[12.5px] font-bold flex items-center justify-center shrink-0">
+                      ${emp.initials}
+                    </div>
+                    <span class="${badgeStyle} text-[11px] font-semibold px-2 py-0.5 rounded-full leading-tight">
+                      ${badgeText}
+                    </span>
+                  </div>
+
+                  <!-- Имя сотрудника с заглавной буквы -->
+                  <h4 class="text-[14px] font-bold text-[#111827] leading-snug mb-1 truncate">
+                    ${emp.name[state.lang]}
+                  </h4>
+
+                  <!-- Плановое время смены -->
+                  <p class="text-[12.5px] font-medium text-slate-600">
+                    ${emp.planTime}
+                  </p>
+                  <p class="text-[11.5px] text-slate-400 mt-0.5">
+                    ${branchShort}
+                  </p>
+                </div>
+
+                <!-- Нижняя строка: фактическая отметка + стрелка -->
+                <div class="flex items-center justify-between pt-2.5 mt-2 border-t border-slate-100">
+                  <span class="text-[11.5px] font-semibold ${isLate ? 'text-[#EA580C]' : 'text-[#16A34A]'} truncate">
+                    ${t.arrivedPrefix} ${emp.arrivedAt}
+                  </span>
+                  <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="9 18 15 12 9 6"/>
+                    </svg>
+                  </span>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+        return;
+      }
+
+      // Раздел «Табель» (только для управляющего)
+      if (state.activeFilter === 'timesheet') {
+        grid.className = 'grid grid-cols-1 gap-3';
+        const filtered = TEAM_SHIFTS_DATA.filter((emp) => {
+          if (!q) return true;
+          const empName = emp.name[state.lang].toLowerCase();
+          const bName = getBranch(emp.branchId).shortName[state.lang].toLowerCase();
+          return empName.includes(q) || bName.includes(q);
+        });
+
+        countEl.textContent = formatCount(filtered.length, 'records');
+
+        if (filtered.length === 0) {
+          grid.innerHTML = '';
+          emptyEl.classList.remove('hidden');
+          return;
+        }
+        emptyEl.classList.add('hidden');
+
+        grid.innerHTML = filtered
+          .map((emp) => {
+            const pct = Math.min(100, Math.round((emp.weekFactHours / emp.weekPlanHours) * 100));
+            const branchShort = getBranch(emp.branchId).shortName[state.lang];
+            return `
+              <div
+                onclick="openEmployeeShiftDetails('${emp.id}')"
+                class="bg-white rounded-[16px] p-4 shadow-card hover:shadow-cardHover active:scale-[0.99] transition-all cursor-pointer"
+              >
+                <div class="flex items-center justify-between gap-3 mb-2.5">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-full ${emp.avatarBg} text-[13px] font-bold flex items-center justify-center shrink-0">
+                      ${emp.initials}
+                    </div>
+                    <div class="min-w-0">
+                      <h4 class="text-[14.5px] font-bold text-[#111827] truncate">${emp.name[state.lang]}</h4>
+                      <p class="text-[12px] text-slate-500 truncate">${emp.role[state.lang]} • ${branchShort}</p>
+                    </div>
+                  </div>
+                  <div class="text-right shrink-0">
+                    <span class="text-[14px] font-bold text-[#0066FF]">${emp.weekFactHours} ${t.sheets.hoursUnit}</span>
+                    <span class="block text-[11.5px] text-slate-400">${t.sheets.timesheetPlan} ${emp.weekPlanHours} ${t.sheets.hoursUnit}</span>
+                  </div>
+                </div>
+
+                <!-- Прогресс отработанных часов -->
+                <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden mb-2">
+                  <div class="h-full rounded-full bg-[#0066FF]" style="width: ${pct}%"></div>
+                </div>
+
+                <div class="flex items-center justify-between text-[12px] text-slate-500">
+                  <span>${t.sheets.timesheetShifts} <strong class="text-[#111827]">${emp.shiftsCount}</strong></span>
+                  <span class="text-[#0066FF] font-semibold">${pct}%</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    /* =====================================================================
+       ОБРАБОТЧИКИ ДЕЙСТВИЙ ПОЛЬЗОВАТЕЛЯ
+    ===================================================================== */
+    function toggleLanguage() {
+      state.lang = state.lang === 'ru' ? 'kk' : 'ru';
+      renderAll();
+    }
+
+    function toggleSearchBar() {
+      state.searchOpen = !state.searchOpen;
+      const box = document.getElementById('search-container');
+      const input = document.getElementById('search-input');
+      if (state.searchOpen) {
+        box.classList.remove('hidden');
+        setTimeout(() => input.focus(), 50);
+      } else {
+        box.classList.add('hidden');
+        state.searchQuery = '';
+        input.value = '';
+        renderCardsSection();
+      }
+    }
+
+    function handleSearchInput(val) {
+      state.searchQuery = val;
+      renderCardsSection();
+    }
+
+    function clearSearch() {
+      const input = document.getElementById('search-input');
+      input.value = '';
+      state.searchQuery = '';
+      renderCardsSection();
+      toggleSearchBar();
+    }
+
+    function selectFilter(filterKey) {
+      state.activeFilter = filterKey;
+      renderAll();
+    }
+
+    function toggleClockStatus() {
+      // Из бота — настоящая отметка: сканер QR и проверка места. Записывает и проверяет её бот, а не страница.
+      if (FROM_BOT) {
+        location.href = 'checkin.html' + location.hash;
+        return;
+      }
+
+      const t = I18N[state.lang];
+      const nowTime = getCurrentFormattedTime();
+
+      if (state.shiftStatus === 'not_started') {
+        state.shiftStatus = 'active';
+        state.clockInTime = nowTime;
+        showToast(`${t.example} ${t.sheets.clockInToast} ${nowTime}`, '#16A34A');
+      } else if (state.shiftStatus === 'active') {
+        state.shiftStatus = 'finished';
+        state.clockOutTime = nowTime;
+        showToast(`${t.example} ${t.sheets.clockOutToast} ${nowTime}`, '#0066FF');
+      } else {
+        // Повторное открытие демо-смены при тестировании прототипа
+        state.shiftStatus = 'not_started';
+        state.clockInTime = null;
+        state.clockOutTime = null;
+      }
+      renderAll();
+    }
+
+    function selectBranch(branchId) {
+      state.branchId = branchId;
+      const t = I18N[state.lang];
+      const branch = getBranch(branchId);
+      closeSheet();
+      renderAll();
+      showToast(`${t.sheets.branchChangedToast} ${branch.shortName[state.lang]}`, '#0066FF');
+    }
+
+    function setRole(newRole) {
+      state.role = newRole;
+      renderAll();
+      openSheet('profile');
+    }
+
+    /* =====================================================================
+       УПРАВЛЕНИЕ НИЖНИМИ ШТОРКАМИ (BOTTOM SHEETS)
+    ===================================================================== */
+    function openSheet(type, payload = null) {
+      const overlay = document.getElementById('sheet-overlay');
+      const body = document.getElementById('sheet-body');
+      const t = I18N[state.lang];
+
+      if (type === 'branch') {
+        body.innerHTML = `
+          <div class="mb-4">
+            <h3 class="text-[18px] font-bold text-[#111827]">${t.sheets.selectBranch}</h3>
+            <p class="text-[13px] text-slate-500 mt-0.5">${t.sheets.branchHint}</p>
+          </div>
+          <div class="space-y-2.5">
+            ${BRANCHES.map((b) => {
+              const isSelected = b.id === state.branchId;
+              return `
+                <button
+                  type="button"
+                  onclick="selectBranch('${b.id}')"
+                  class="w-full text-left p-3.5 rounded-[16px] border transition-all flex items-center justify-between gap-3 ${
+                    isSelected
+                      ? 'border-[#0066FF] bg-blue-50/60'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }"
+                >
+                  <div class="flex items-start gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-xl ${
+                      isSelected ? 'bg-[#0066FF] text-white' : 'bg-slate-100 text-slate-600'
+                    } flex items-center justify-center shrink-0 mt-0.5">
+                      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 21s-7-6.1-7-11.5a7 7 0 1 1 14 0C19 14.9 12 21 12 21z"/>
+                        <circle cx="12" cy="9.5" r="2.5"/>
+                      </svg>
+                    </div>
+                    <div class="min-w-0">
+                      <p class="text-[14.5px] font-bold text-[#111827] truncate">${b.fullLabel[state.lang]}</p>
+                    </div>
+                  </div>
+                  ${
+                    isSelected
+                      ? `<span class="text-[11.5px] font-bold text-[#0066FF] bg-white px-2.5 py-1 rounded-full shadow-sm shrink-0">${t.sheets.activeBadge}</span>`
+                      : ''
+                  }
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `;
+      } else if (type === 'profile') {
+        const isManager = state.role === 'manager';
+        const positionText = isManager ? t.sheets.positionManager : t.sheets.positionStaff;
+
+        body.innerHTML = `
+          <div class="mb-4">
+            <h3 class="text-[18px] font-bold text-[#111827]">${t.sheets.profileTitle}</h3>
+          </div>
+
+          <div class="bg-[#F5F6F8] rounded-[16px] p-4 flex items-center gap-3.5 mb-4">
+            <div class="w-12 h-12 rounded-full bg-[#0066FF] text-white font-bold text-[16px] flex items-center justify-center shrink-0">
+              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                <circle cx="12" cy="7" r="4"/>
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <h4 class="text-[16px] font-bold text-[#111827]">${t.myProfile}</h4>
+              <p class="text-[13px] text-slate-500">${positionText}</p>
+            </div>
+          </div>
+
+          <!-- Переключатель роли для демонстрации прав доступа -->
+          <div class="mb-4">
+            <label class="block text-[12.5px] font-semibold text-slate-600 mb-2">${t.sheets.roleLabel}</label>
+            <div class="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">
+              <button
+                type="button"
+                onclick="setRole('manager')"
+                class="py-2.5 rounded-xl text-[13.5px] font-semibold transition-all ${
+                  isManager ? 'bg-white text-[#0066FF] shadow-sm' : 'text-slate-600'
+                }"
+              >
+                ${t.sheets.roleManager}
+              </button>
+              <button
+                type="button"
+                onclick="setRole('staff')"
+                class="py-2.5 rounded-xl text-[13.5px] font-semibold transition-all ${
+                  !isManager ? 'bg-white text-[#0066FF] shadow-sm' : 'text-slate-600'
+                }"
+              >
+                ${t.sheets.roleStaff}
+              </button>
+            </div>
+            <p class="text-[11.5px] text-slate-500 mt-1.5">${t.example} ${t.sheets.roleHint}</p>
+          </div>
+
+          <button
+            type="button"
+            onclick="closeSheet()"
+            class="w-full py-3 rounded-2xl bg-[#0066FF] text-white font-semibold text-[14.5px]"
+          >
+            ${t.sheets.closeBtn}
+          </button>
+        `;
+      } else if (type === 'calendar') {
+        renderCalendarSheet();
+      } else if (type === 'details' && payload) {
+        body.innerHTML = `
+          <div class="flex items-start justify-between gap-3 mb-4">
+            <div>
+              <span class="inline-block text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full ${payload.badgeClass} mb-1.5">
+                ${payload.badgeText}
+              </span>
+              <h3 class="text-[18px] font-bold text-[#111827]">${payload.title}</h3>
+              <p class="text-[13px] text-slate-500">${payload.subtitle}</p>
+            </div>
+          </div>
+
+          <div class="space-y-2.5 mb-5">
+            ${payload.branchName === undefined ? '' : `
+            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
+              <span class="text-[13px] text-slate-500">${t.sheets.detailBranch}</span>
+              <span class="text-[13.5px] font-semibold text-[#111827]">${payload.branchName}</span>
+            </div>`}
+            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
+              <span class="text-[13px] text-slate-500">${t.sheets.detailPlan}</span>
+              <span class="text-[13.5px] font-semibold text-[#111827]">${payload.planTime}</span>
+            </div>
+            ${payload.factTime === undefined ? '' : `
+            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
+              <span class="text-[13px] text-slate-500">${t.sheets.detailFact}</span>
+              <span class="text-[13.5px] font-semibold ${payload.factColor}">${payload.factTime}</span>
+            </div>`}
+            ${payload.breakTime === undefined ? '' : `
+            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
+              <span class="text-[13px] text-slate-500">${t.sheets.detailBreak}</span>
+              <span class="text-[13.5px] font-semibold text-[#111827]">${payload.breakTime}</span>
+            </div>`}
+            ${payload.geoVerified === undefined ? '' : `
+            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
+              <span class="text-[13px] text-slate-500">${t.sheets.detailGeo}</span>
+              <span class="text-[12.5px] font-semibold ${payload.geoVerified ? 'text-[#16A34A]' : 'text-slate-500'}">
+                ${payload.geoVerified ? t.sheets.geoVerified : t.sheets.geoPending}
+              </span>
+            </div>`}
+            ${payload.length ? `
+            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
+              <span class="text-[13px] text-slate-500">${t.duration}</span>
+              <span class="text-[13.5px] font-semibold text-[#111827]">${payload.length}</span>
+            </div>` : ''}
+          </div>
+
+          <button
+            type="button"
+            onclick="closeSheet()"
+            class="w-full py-3 rounded-2xl bg-[#0066FF] text-white font-semibold text-[14.5px] hover:bg-[#0052CC] transition-colors"
+          >
+            ${t.sheets.closeBtn}
+          </button>
+        `;
+      }
+
+      overlay.classList.remove('hidden');
+    }
+
+    function renderCalendarSheet() {
+      const body = document.getElementById('sheet-body');
+      const t = I18N[state.lang];
+      const selectedDay = state.selectedCalendarDay;
+      const year = today.getFullYear(), month = today.getMonth();
+      const monthTitle = `${MONTH_FULL[state.lang][month]} ${year}`;
+      const dayInfo = (day) => {
+        const date = new Date(year, month, day);
+        const shift = shiftOn(date);
+        return { ...shift, date, type: shift.kind !== 'work' ? null : date < today ? 'done' : 'work' };
+      };
+      const dayShift = dayInfo(selectedDay);
+
+      // Пустые ячейки до первого числа (неделя с понедельника)
+      let cellsHtml = '<div></div>'.repeat((new Date(year, month, 1).getDay() + 6) % 7);
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      for (let day = 1; day <= daysInMonth; day++) {
+        const info = dayInfo(day);
+        const isSelected = day === selectedDay;
+        let bgClass = 'bg-[#F5F6F8] text-slate-600';
+        let dotHtml = '';
+
+        if (info?.type === 'work') {
+          bgClass = isSelected
+            ? 'bg-[#0066FF] text-white font-bold shadow-sm'
+            : 'bg-blue-50 text-[#0066FF] font-semibold';
+          dotHtml = `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#FFD600]' : 'bg-[#0066FF]'} mt-0.5"></span>`;
+        } else if (info?.type === 'done') {
+          bgClass = isSelected
+            ? 'bg-[#16A34A] text-white font-bold shadow-sm'
+            : 'bg-emerald-50 text-[#16A34A] font-semibold';
+          dotHtml = `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : 'bg-[#16A34A]'} mt-0.5"></span>`;
+        } else if (isSelected) {
+          bgClass = 'bg-slate-800 text-white font-bold';
+        }
+
+        cellsHtml += `
+          <button
+            type="button"
+            onclick="selectCalendarDay(${day})"
+            class="h-11 rounded-xl flex flex-col items-center justify-center text-[13px] transition-all ${bgClass}"
+          >
+            <span>${day}</span>
+            ${dotHtml}
+          </button>
+        `;
+      }
+
+      const selectedInfoHtml = dayShift.type
+        ? `
+          <div class="p-3.5 rounded-2xl bg-[#F5F6F8] border border-slate-200/70">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[14px] font-bold text-[#111827]">${dayFull(dayShift.date)}</span>
+              <span class="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full ${
+                dayShift.type === 'done' ? 'bg-emerald-50 text-[#16A34A]' : 'bg-blue-50 text-[#0066FF]'
+              }">
+                ${dayShift.type === 'done' ? t.past : t.planned}
+              </span>
+            </div>
+            <p class="text-[13px] font-medium text-slate-700">${dayShift.time}</p>
+          </div>
+        `
+        : `
+          <div class="p-3.5 rounded-2xl bg-[#F5F6F8] border border-slate-200/70">
+            <p class="text-[14px] font-bold text-[#111827] mb-0.5">${dayFull(dayShift.date)}</p>
+            <p class="text-[12.5px] text-slate-500">${dayShift.kind === 'off' ? t.sheets.dayOffTitle : t.sheets.dayOffDesc}</p>
+          </div>
+        `;
+
+      body.innerHTML = `
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 class="text-[18px] font-bold text-[#111827]">${t.sheets.calendarTitle}</h3>
+            <p class="text-[13px] font-medium text-slate-500">${monthTitle}</p>
+          </div>
+        </div>
+
+        <!-- Легенда -->
+        <div class="flex items-center gap-4 text-[11.5px] font-medium text-slate-600 mb-3">
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#0066FF]"></span>${t.sheets.legendWork}</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#16A34A]"></span>${t.past}</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>${t.sheets.legendOff}</span>
+        </div>
+
+        <!-- Дни недели -->
+        <div class="grid grid-cols-7 gap-1.5 text-center text-[11.5px] font-semibold text-slate-400 mb-1.5">
+          ${t.sheets.weekdays.map((wd) => `<div>${wd}</div>`).join('')}
+        </div>
+
+        <!-- Сетка чисел -->
+        <div class="grid grid-cols-7 gap-1.5 mb-4">
+          ${cellsHtml}
+        </div>
+
+        <!-- Карточка выбранного дня -->
+        ${selectedInfoHtml}
+      `;
+    }
+
+    function selectCalendarDay(day) {
+      state.selectedCalendarDay = day;
+      renderCalendarSheet();
+    }
+
+    function closeSheet() {
+      document.getElementById('sheet-overlay').classList.add('hidden');
+    }
+
+    /* =====================================================================
+       ОТКРЫТИЕ ДЕТАЛЕЙ СМЕН (HERO / МОИ СМЕНЫ / СОТРУДНИКИ)
+    ===================================================================== */
+    function openCurrentShiftDetails() {
+      openMyShiftDetails(0);
+    }
+
+    function openMyShiftDetails(n) {
+      const t = I18N[state.lang];
+      const date = addDays(today, n);
+      const shift = shiftOn(date);
+      openSheet('details', {
+        title: dayFull(date),
+        subtitle: t.sheets.shiftDetailsTitle,
+        badgeText: n === 0 ? t.today : n === 1 ? t.tomorrow : t.planned,
+        badgeClass: n === 0 ? 'bg-emerald-50 text-[#16A34A]' : 'bg-blue-50 text-[#0066FF]',
+        planTime: shift.kind === 'work' ? shift.time : shift.kind === 'off' ? t.sheets.dayOffTitle : t.noShiftToday,
+        length: shift.length,
       });
-    })();
+    }
+
+    function openEmployeeShiftDetails(id) {
+      const emp = TEAM_SHIFTS_DATA.find((x) => x.id === id);
+      if (!emp) return;
+      const t = I18N[state.lang];
+      const branch = getBranch(emp.branchId);
+      const isLate = emp.status === 'late';
+
+      openSheet('details', {
+        title: emp.name[state.lang],
+        subtitle: emp.role[state.lang],
+        badgeText: isLate
+          ? `${t.statuses.late} (+${emp.lateMinutes} ${t.minutes})`
+          : emp.status === 'completed'
+          ? t.statuses.completed
+          : t.statuses.onShift,
+        badgeClass: isLate ? 'bg-orange-50 text-[#EA580C]' : 'bg-emerald-50 text-[#16A34A]',
+        branchName: branch.headerName[state.lang],
+        planTime: emp.planTime,
+        factTime: `${t.arrivedPrefix} ${emp.arrivedAt}`,
+        factColor: isLate ? 'text-[#EA580C]' : 'text-[#16A34A]',
+        breakTime: emp.breakTime,
+        geoVerified: true,
+      });
+    }
+
+    // Инициализация интерфейса при загрузке
+    window.addEventListener('DOMContentLoaded', () => {
+      if (tg) { tg.ready(); tg.expand(); }
+      renderAll();
+    });
   </script>
 </body>
 </html>
