@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <!-- Экран приложения, версия 2: макет и спецификация ученика 14.12 (сделаны его ИИ).
+  <!-- Экран приложения, версия 3: макет и спецификация ученика 14.12; шрифт, цвета, формы и движение — как в приложении для заказа кофе.
        Смены — настоящие: бот кладёт в ссылку только даты и время (?t=ГГГГММДД&s=ГГГГММДД:09001800,…;
        X — выходной, U — время записано по-старому). Имён, ролей и ID в ссылке нет.
        «Кто на смене», «Опоздания», «Табель» — пример с выдуманными людьми. -->
@@ -11,34 +11,34 @@
   <!-- Подключение Tailwind CSS -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Подключение шрифта Inter -->
+  <!-- Подключение шрифта Onest -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&display=swap" rel="stylesheet" />
 
   <script>
     tailwind.config = {
       theme: {
         extend: {
           fontFamily: {
-            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+            sans: ['Onest', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
           },
           colors: {
             brand: {
-              blue: '#0066FF',
-              blueDark: '#0052CC',
-              yellow: '#FFD600',
-              green: '#16A34A',
-              orange: '#EA580C',
-              red: '#DC2626',
-              bg: '#F5F6F8',
-              heroStart: '#111827',
-              heroEnd: '#1F2937',
+              blue: '#170EB2',
+              blueDark: '#0E0C82',
+              yellow: '#F5C842',
+              green: '#21763C',
+              orange: '#955816',
+              red: '#B6322B',
+              bg: '#F4F4F2',
+              heroStart: '#161628',
+              heroEnd: '#0E0C82',
             },
           },
           boxShadow: {
-            card: '0 0 0 1px #E5E7EB',
-            cardHover: '0 0 0 1px #CBD5E1',
+            card: 'none',
+            cardHover: 'none',
             device: '0 25px 70px -15px rgba(11, 17, 32, 0.28)',
           },
         },
@@ -53,9 +53,9 @@
     }
 
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: #E9EEF5;
-      color: #111827;
+      font-family: 'Onest', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #F4F4F2;
+      color: #161628;
       margin: 0;
       padding: 0;
       min-height: 100vh;
@@ -71,32 +71,74 @@
       scrollbar-width: none;
     }
 
-    /* Полупрозрачные кнопки поверх тёмного Hero-блока с высокой контрастностью */
+    /* Светлое стекло поверх цветного поля: плашка филиала, поиск, язык, профиль */
     .glass-btn {
-      background: rgba(0, 0, 0, 0.35);
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.3);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      transition: background-color 0.2s ease, transform 0.15s ease;
-    }
-    .glass-btn:hover {
-      background: rgba(0, 0, 0, 0.5);
-    }
-    .glass-btn:active {
-      transform: scale(0.96);
     }
 
-    /* Фон Hero-блока: тёмный графит с переходом в фон страницы, без свечений */
+    /* Кобальтовое поле смены; снизу встаёт «солнце» — начало рабочего дня */
     .hero-surface {
-      background: linear-gradient(180deg, #111827 0%, #111827 calc(100% - 32px), #F5F6F8 100%);
+      background:
+        radial-gradient(62% 46% at 50% 108%, rgba(245, 200, 66, 0.62) 0%, rgba(245, 200, 66, 0.22) 45%, rgba(245, 200, 66, 0) 100%),
+        #170EB2;
+      border-radius: 0 0 28px 28px;
     }
 
-    /* Анимация нижней шторки */
+    /* Движение — одно на весь экран: нажатие 90 мс, смена 150, появление 220, листы 320 */
+    :root {
+      --out: cubic-bezier(0.2, 0, 0, 1);
+      --exit: cubic-bezier(0.4, 0, 1, 1);
+    }
+    button, .press {
+      transition: transform 0.3s var(--out), background-color 0.15s ease, color 0.15s ease;
+    }
+    button:active, .press:active {
+      transform: scale(0.97);
+      transition-duration: 0.09s;
+    }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
+    }
+    .rise, .animate > * {
+      animation: rise 0.22s var(--out) both;
+    }
+    .animate > :nth-child(2) { animation-delay: 0.03s; }
+    .animate > :nth-child(3) { animation-delay: 0.06s; }
+    .animate > :nth-child(4) { animation-delay: 0.09s; }
+    .animate > :nth-child(n + 5) { animation-delay: 0.12s; }
+
+    /* Наклейка «Завтра» чуть наклонена и один раз «подпрыгивает» */
+    @keyframes pop {
+      0% { opacity: 0; transform: rotate(-5deg) scale(0.6); }
+      60% { opacity: 1; transform: rotate(-5deg) scale(1.06); }
+      100% { transform: rotate(-5deg) scale(1); }
+    }
+    .sticker {
+      transform: rotate(-5deg);
+      animation: pop 0.42s 0.25s var(--out) both;
+    }
+
+    /* Нижний лист выезжает и уезжает */
     .sheet-backdrop {
-      transition: opacity 0.24s ease;
+      opacity: 0;
+      transition: opacity 0.22s ease;
     }
     .sheet-panel {
-      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      transform: translateY(100%);
+      transition: transform 0.22s var(--exit);
+    }
+    .sheet-open .sheet-backdrop { opacity: 1; }
+    .sheet-open .sheet-panel {
+      transform: none;
+      transition: transform 0.32s var(--out);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; }
     }
 
     /* Пульсирующий индикатор активной смены */
@@ -118,7 +160,7 @@
 <body class="flex items-center justify-center sm:py-6">
 
   <!-- Внешняя рамка мобильного устройства (на десктопе 393px по центру, на мобильных 100% ширины) -->
-  <div id="app-shell" class="relative w-full max-w-[412px] min-h-screen sm:min-h-[844px] sm:h-[844px] bg-[#F5F6F8] sm:rounded-[38px] sm:border-[8px] sm:border-[#1E293B] sm:shadow-device overflow-hidden flex flex-col">
+  <div id="app-shell" class="relative w-full max-w-[412px] min-h-screen sm:min-h-[844px] sm:h-[844px] bg-[#F4F4F2] sm:rounded-[38px] sm:border-[8px] sm:border-[#1E293B] sm:shadow-device overflow-hidden flex flex-col">
 
     <!-- Основная прокручиваемая рабочая область -->
     <main id="main-scroll" class="flex-1 overflow-y-auto no-scrollbar pb-8">
@@ -126,10 +168,10 @@
       <!-- =========================================================
            1 & 2. ТЁМНЫЙ HERO-БЛОК (HEADER + ТЕКУЩАЯ СМЕНА)
       ========================================================== -->
-      <section class="hero-surface pt-4 pb-12 px-4 text-white relative">
+      <section class="hero-surface pt-4 pb-7 px-4 mb-5 text-white relative">
 
         <!-- 1. Верхний блок (Header поверх Hero-баннера) -->
-        <header class="flex items-center justify-between gap-2 mb-5">
+        <header class="flex items-center justify-between gap-2 mb-8">
           <!-- Слева: Кнопка выбора филиала -->
           <button
             id="btn-branch-selector"
@@ -138,11 +180,11 @@
             class="glass-btn h-10 px-3.5 rounded-full flex items-center gap-2 text-left max-w-[215px]"
           >
             <!-- Иконка геолокации -->
-            <svg class="w-4 h-4 text-[#FFD600] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <svg class="w-4 h-4 text-white shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 21s-7-6.1-7-11.5a7 7 0 1 1 14 0C19 14.9 12 21 12 21z"/>
               <circle cx="12" cy="9.5" r="2.5"/>
             </svg>
-            <span id="header-branch-name" class="text-[13.5px] font-semibold tracking-tight text-white truncate">Гагарина, 24/7</span>
+            <span id="header-branch-name" class="text-[13.5px] font-medium tracking-tight text-white truncate">Гагарина, 24/7</span>
             <!-- Стрелка вниз -->
             <svg class="w-3.5 h-3.5 text-white/80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="6 9 12 15 18 9"/>
@@ -170,7 +212,7 @@
               id="btn-lang-toggle"
               type="button"
               onclick="toggleLanguage()"
-              class="glass-btn w-10 h-10 rounded-full flex items-center justify-center text-[12px] font-bold tracking-wide text-white"
+              class="glass-btn w-10 h-10 rounded-full flex items-center justify-center text-[12px] font-semibold tracking-wide text-white"
             >
               ҚҚ
             </button>
@@ -188,7 +230,7 @@
                 <circle cx="12" cy="7" r="4"/>
               </svg>
               <!-- Индикатор роли управляющего -->
-              <span id="role-dot" class="w-2.5 h-2.5 rounded-full bg-[#FFD600] border-2 border-[#111827] absolute top-1.5 right-1.5"></span>
+              <span id="role-dot" class="w-2.5 h-2.5 rounded-full bg-[#F5C842] border-2 border-[#161628] absolute top-1.5 right-1.5"></span>
             </button>
           </div>
         </header>
@@ -219,61 +261,42 @@
         </div>
 
         <!-- 2. Hero-баннер — Текущая смена и отметка -->
-        <div class="rounded-[16px] bg-white/[0.07] border border-white/[0.12] p-4">
-          <div class="flex items-center justify-between gap-2 mb-1.5">
-            <span id="hero-label" class="text-[12.5px] font-medium uppercase tracking-wider text-white/75">
-              Текущая смена
-            </span>
-            <span id="hero-date-chip" class="text-[12px] font-medium text-white/80 bg-white/10 px-2.5 py-0.5 rounded-full">
-              Понедельник, 14 дек
-            </span>
-          </div>
-
-          <!-- Крупно время и филиал -->
-          <h1 id="hero-shift-title" class="text-[22px] leading-[28px] font-bold tracking-tight text-white mb-2.5">
-            09:00 – 18:00 • Гагарина
+        <div class="rise text-center">
+          <p class="text-[14px] text-white/85">
+            <span id="hero-label">Текущая смена</span> · <span id="hero-date-chip">Понедельник, 14 дек</span>
+          </p>
+          <h1 id="hero-shift-title" class="text-[38px] leading-[46px] font-semibold tracking-tight text-white mt-1 mb-2">
+            09:00 – 18:00
           </h1>
-
-          <!-- Текущий статус -->
-          <div class="flex items-center gap-2 mb-4">
-            <span id="hero-status-dot" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
-            <span id="hero-status-text" class="text-[13.5px] font-medium text-white/90">
-              Не на смене
-            </span>
+          <div class="inline-flex items-center gap-2 mb-6">
+            <span id="hero-status-dot" class="w-2 h-2 rounded-full bg-white/50"></span>
+            <span id="hero-status-text" class="text-[14px] text-white">Не на смене</span>
           </div>
 
-          <!-- Главная акцентная кнопка действия + Вторичная кнопка Подробнее -->
-          <div class="flex items-center gap-2.5">
-            <button
-              id="btn-clock-action"
-              type="button"
-              onclick="toggleClockStatus()"
-              class="flex-1 h-12 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.98] transition-all font-semibold text-[15px] text-white flex items-center justify-center gap-2 shadow-md"
-            >
-              <svg id="btn-clock-icon" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="9"/>
-                <polyline points="12 7 12 12 15 14"/>
-              </svg>
-              <span id="btn-clock-label">Я пришёл</span>
-            </button>
-
-            <button
-              id="btn-hero-details"
-              type="button"
-              onclick="openCurrentShiftDetails()"
-              class="glass-btn h-12 px-4 rounded-2xl font-semibold text-[14px] text-white flex items-center justify-center shrink-0"
-            >
-              Подробнее
-            </button>
-          </div>
+          <button
+            id="btn-clock-action"
+            type="button"
+            onclick="toggleClockStatus()"
+            class="w-full h-14 rounded-full bg-[#F5C842] text-[#161628] font-medium text-[17px] flex items-center justify-center"
+          >
+            <span id="btn-clock-label">Я пришёл</span>
+          </button>
+          <button
+            id="btn-hero-details"
+            type="button"
+            onclick="openCurrentShiftDetails()"
+            class="h-12 px-5 mt-1 rounded-full font-medium text-[15px] text-white"
+          >
+            Подробнее
+          </button>
         </div>
       </section>
 
       <!-- =========================================================
            3. НАВИГАЦИЯ ПО РАЗДЕЛАМ (FILTER PILLS)
       ========================================================== -->
-      <section class="px-4 -mt-1 mb-4">
-        <div id="filter-pills" class="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+      <section class="px-4 mb-5">
+        <div id="filter-pills" class="-mx-4 px-4 flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
           <!-- Чипсы рендерятся динамически в зависимости от роли и языка -->
         </div>
       </section>
@@ -282,40 +305,19 @@
            4. СИНИЙ ИНФО-БАННЕР «ГРАФИК НА НЕДЕЛЮ»
       ========================================================== -->
       <section class="px-4 mb-5">
-        <div class="rounded-[16px] bg-[#0066FF] p-4 text-white relative overflow-hidden">
-          <div class="relative z-10">
-            <!-- Сверху жёлтый бейдж Расписание / Кесте -->
-            <div class="inline-flex items-center gap-1.5 bg-[#FFD600] text-[#111827] text-[11.5px] font-bold px-2.5 py-1 rounded-full mb-2.5">
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="4" width="18" height="18" rx="3"/>
-                <line x1="16" y1="2" x2="16" y2="6"/>
-                <line x1="8" y1="2" x2="8" y2="6"/>
-                <line x1="3" y1="10" x2="21" y2="10"/>
-              </svg>
-              <span id="banner-badge-text">Расписание</span>
-            </div>
-
-            <!-- Основной текст белым -->
-            <h2 id="banner-title" class="text-[16px] font-bold leading-snug text-white mb-1">
-              Ваши смены на неделю готовы
-            </h2>
-            <p id="banner-subtitle" class="text-[13px] text-white/85 mb-3.5">
-              Следующая смена: завтра, 09:00–18:00
-            </p>
-
-            <!-- Кнопка действия Открыть календарь -->
-            <button
-              id="btn-open-calendar"
-              type="button"
-              onclick="openSheet('calendar')"
-              class="w-full sm:w-auto bg-white text-[#0066FF] hover:bg-blue-50 active:scale-[0.98] transition-all font-semibold text-[13.5px] px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 shadow-sm"
-            >
-              <span id="banner-btn-text">Открыть календарь</span>
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="9 18 15 12 9 6"/>
-              </svg>
-            </button>
-          </div>
+        <div class="rise bg-white rounded-[28px] p-5 relative">
+          <span id="banner-badge-text" class="sticker absolute top-4 right-4 bg-[#F5C842] text-[#161628] text-[13px] font-medium px-3 py-1.5 rounded-full"></span>
+          <p id="banner-label" class="text-[14px] text-[#68676F]">Следующая смена</p>
+          <h2 id="banner-title" class="text-[24px] leading-[32px] font-semibold tracking-tight text-[#161628] mt-1"></h2>
+          <p id="banner-subtitle" class="text-[14px] text-[#68676F] mb-4"></p>
+          <button
+            id="btn-open-calendar"
+            type="button"
+            onclick="openSheet('calendar')"
+            class="w-full h-12 rounded-full bg-[#170EB2] text-white font-medium text-[15px] flex items-center justify-center"
+          >
+            <span id="banner-btn-text">Открыть календарь</span>
+          </button>
         </div>
       </section>
 
@@ -325,16 +327,17 @@
       <section class="px-4">
         <!-- Заголовок секции и счётчик -->
         <div class="flex items-center justify-between mb-3">
-          <h3 id="section-title" class="text-[17px] font-bold text-[#111827] tracking-tight">
-            Ближайшие смены
-          </h3>
-          <span id="section-count" class="text-[12.5px] font-semibold text-slate-500 bg-white px-2.5 py-1 rounded-full shadow-sm">
+          <div class="flex items-center gap-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-[#170EB2]"></span>
+            <h3 id="section-title" class="text-[22px] leading-[28px] font-semibold text-[#161628] tracking-tight">Ближайшие смены</h3>
+          </div>
+          <span id="section-count" class="shrink-0 whitespace-nowrap text-[14px] text-[#68676F]">
             4 смены
           </span>
         </div>
 
         <!-- Пояснение: пример с выдуманными людьми или смены устарели -->
-        <p id="section-note" class="hidden text-[12.5px] text-slate-500 -mt-1 mb-3"></p>
+        <p id="section-note" class="hidden text-[12.5px] text-[#68676F] -mt-1 mb-3"></p>
 
         <!-- Контейнер карточек (2 колонки с отступом 12px для смен, 1 колонка для табеля) -->
         <div id="cards-grid" class="grid grid-cols-2 gap-3">
@@ -342,15 +345,15 @@
         </div>
 
         <!-- Состояние пустого поиска -->
-        <div id="empty-state" class="hidden bg-white rounded-[16px] p-6 text-center shadow-card">
-          <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+        <div id="empty-state" class="hidden bg-white rounded-[28px] p-6 text-center shadow-card">
+          <div class="w-12 h-12 rounded-2xl bg-[#ECEBE8] text-[#68676F] flex items-center justify-center mx-auto mb-3">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="7"/>
               <line x1="20" y1="20" x2="16.2" y2="16.2"/>
             </svg>
           </div>
-          <p id="empty-state-title" class="text-[15px] font-semibold text-[#111827] mb-1">Ничего не найдено</p>
-          <p id="empty-state-desc" class="text-[13px] text-slate-500">Попробуйте изменить запрос поиска</p>
+          <p id="empty-state-title" class="text-[15px] font-medium text-[#161628] mb-1">Ничего не найдено</p>
+          <p id="empty-state-desc" class="text-[13px] text-[#68676F]">Попробуйте изменить запрос поиска</p>
         </div>
       </section>
     </main>
@@ -358,9 +361,9 @@
     <!-- =========================================================
          ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ (TOAST)
     ========================================================== -->
-    <div id="toast" class="pointer-events-none fixed sm:absolute bottom-5 left-4 right-4 z-50 flex justify-center opacity-0 translate-y-3 transition-all duration-200">
-      <div class="bg-[#111827] text-white text-[13.5px] font-medium px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 max-w-full">
-        <span id="toast-dot" class="w-2.5 h-2.5 rounded-full bg-[#16A34A] shrink-0"></span>
+    <div id="toast" class="pointer-events-none fixed sm:absolute bottom-5 left-4 right-4 z-50 flex justify-center opacity-0 translate-y-3 duration-200">
+      <div class="bg-[#161628] text-white text-[13.5px] font-medium px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 max-w-full">
+        <span id="toast-dot" class="w-2.5 h-2.5 rounded-full bg-[#21763C] shrink-0"></span>
         <span id="toast-message" class="truncate">Отметка сохранена</span>
       </div>
     </div>
@@ -370,12 +373,15 @@
     ========================================================== -->
     <div id="sheet-overlay" class="hidden fixed sm:absolute inset-0 z-40 flex flex-col justify-end">
       <!-- Полупрозрачный фон -->
-      <div onclick="closeSheet()" class="sheet-backdrop absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"></div>
+      <div onclick="closeSheet()" class="sheet-backdrop absolute inset-0 bg-[#161628]/40"></div>
 
       <!-- Контент шторки -->
-      <div id="sheet-content" class="sheet-panel relative z-10 bg-white rounded-t-[24px] px-4 pt-3 pb-7 max-h-[85%] overflow-y-auto no-scrollbar shadow-2xl">
+      <div id="sheet-content" class="sheet-panel relative z-10 bg-[#F4F4F2] rounded-t-[28px] px-4 pt-3 pb-7 max-h-[85%] overflow-y-auto no-scrollbar shadow-2xl">
         <!-- Полоска захвата -->
-        <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-4"></div>
+        <div class="w-10 h-1 bg-[#161628]/20 rounded-full mx-auto mb-4"></div>
+        <button type="button" onclick="closeSheet()" aria-label="Закрыть" class="absolute top-4 right-4 z-10 w-10 h-10 rounded-full bg-white text-[#161628] flex items-center justify-center">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
 
         <!-- Сюда подставляется динамический HTML выбранной шторки -->
         <div id="sheet-body"></div>
@@ -431,7 +437,7 @@
         sectionTitles: {
           myShifts: 'Ближайшие смены',
           onShift: 'Сейчас на смене',
-          late: 'Опоздания сотрудников',
+          late: 'Опоздания',
           timesheet: 'Табель часов за неделю',
         },
         countUnits: {
@@ -532,7 +538,7 @@
         sectionTitles: {
           myShifts: 'Алдағы ауысымдар',
           onShift: 'Қазір ауысымда',
-          late: 'Қызметкерлердің кешігуі',
+          late: 'Кешігулер',
           timesheet: 'Апталық сағат табелі',
         },
         countUnits: {
@@ -717,7 +723,7 @@
         id: 'ts-1',
         name: { ru: 'Айгерим К.', kk: 'Әйгерім Қ.' },
         initials: 'АК',
-        avatarBg: 'bg-blue-100 text-[#0066FF]',
+        avatarBg: 'bg-[#E5EDFF] text-[#170EB2]',
         role: { ru: 'Старший администратор', kk: 'Аға әкімші' },
         planTime: '09:00 – 18:00',
         status: 'onShift',
@@ -733,7 +739,7 @@
         id: 'ts-2',
         name: { ru: 'Данияр С.', kk: 'Данияр С.' },
         initials: 'ДС',
-        avatarBg: 'bg-emerald-100 text-[#16A34A]',
+        avatarBg: 'bg-emerald-100 text-[#21763C]',
         role: { ru: 'Оператор смены', kk: 'Ауысым операторы' },
         planTime: '09:00 – 18:00',
         status: 'onShift',
@@ -781,7 +787,7 @@
         id: 'ts-5',
         name: { ru: 'Аружан Н.', kk: 'Аружан Н.' },
         initials: 'АН',
-        avatarBg: 'bg-rose-100 text-[#DC2626]',
+        avatarBg: 'bg-rose-100 text-[#B6322B]',
         role: { ru: 'Специалист смены', kk: 'Ауысым маманы' },
         planTime: '08:00 – 17:00',
         status: 'late',
@@ -827,11 +833,18 @@
       clockOutTime: null,
       selectedCalendarDay: today.getDate(),
       toastTimer: null,
+      animate: true,          // карточки всплывают при открытии и смене раздела, но не на каждой букве поиска
+      sheetTimer: null,
     };
 
     /* =====================================================================
        ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
     ===================================================================== */
+    // Лёгкий отклик телефона на нажатие (есть только внутри Telegram)
+    function tap() {
+      try { if (tg && tg.isVersionAtLeast('6.1')) tg.HapticFeedback.impactOccurred('light'); } catch (_) {}
+    }
+
     function getBranch(id) {
       return BRANCHES.find((b) => b.id === id) || BRANCHES[0];
     }
@@ -860,7 +873,7 @@
       return `${count} ${forms[0]}`;
     }
 
-    function showToast(message, color = '#16A34A') {
+    function showToast(message, color = '#21763C') {
       const toastEl = document.getElementById('toast');
       const msgEl = document.getElementById('toast-message');
       const dotEl = document.getElementById('toast-dot');
@@ -905,31 +918,32 @@
       const actionLabel = document.getElementById('btn-clock-label');
 
       if (state.shiftStatus === 'not_started') {
-        statusDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+        statusDot.className = 'w-2 h-2 rounded-full bg-white/50';
         statusText.textContent = FROM_BOT ? t.qrHint : t.notOnShift;
-        actionBtn.className = 'flex-1 h-12 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.98] transition-all font-semibold text-[15px] text-white flex items-center justify-center gap-2 shadow-md';
+        actionBtn.className = 'w-full h-14 rounded-full font-medium text-[17px] flex items-center justify-center bg-[#F5C842] text-[#161628]';
         actionLabel.textContent = t.clockIn;
       } else if (state.shiftStatus === 'active') {
-        statusDot.className = 'w-2.5 h-2.5 rounded-full bg-[#16A34A] status-pulse';
+        statusDot.className = 'w-2 h-2 rounded-full bg-[#F5C842] status-pulse';
         statusText.textContent =
           state.lang === 'ru'
             ? `${t.onShiftSince} ${state.clockInTime}`
             : `${state.clockInTime}-${t.onShiftSince}`;
-        actionBtn.className = 'flex-1 h-12 rounded-2xl bg-[#DC2626] hover:bg-red-700 active:scale-[0.98] transition-all font-semibold text-[15px] text-white flex items-center justify-center gap-2 shadow-md';
+        actionBtn.className = 'w-full h-14 rounded-full font-medium text-[17px] flex items-center justify-center bg-white text-[#161628]';
         actionLabel.textContent = t.clockOut;
       } else {
-        statusDot.className = 'w-2.5 h-2.5 rounded-full bg-[#16A34A]';
+        statusDot.className = 'w-2 h-2 rounded-full bg-white';
         statusText.textContent = `${t.shiftCompletedToday} ${state.clockOutTime}`;
-        actionBtn.className = 'flex-1 h-12 rounded-2xl bg-white/15 hover:bg-white/20 active:scale-[0.98] transition-all font-semibold text-[15px] text-white flex items-center justify-center gap-2';
+        actionBtn.className = 'w-full h-14 rounded-full font-medium text-[17px] flex items-center justify-center bg-white/15 text-white';
         actionLabel.textContent = t.shiftDoneBtn;
       }
 
       // Синий инфо-баннер
-      document.getElementById('banner-badge-text').textContent = t.bannerBadge;
       const next = upcomingShifts(1, DAYS_AHEAD)[0];
-      document.getElementById('banner-title').textContent = next
-        ? `${t.nextShift}: ${next.n === 1 ? t.tomorrow.toLowerCase() : dayShort(next.date)}, ${next.time}`
-        : t.noNextShift;
+      const sticker = document.getElementById('banner-badge-text');
+      sticker.textContent = next ? (next.n === 1 ? t.tomorrow : dayShort(next.date)) : '';
+      sticker.classList.toggle('hidden', !next);
+      document.getElementById('banner-label').textContent = next ? t.nextShift : t.bannerBadge;
+      document.getElementById('banner-title').textContent = next ? next.time : t.noNextShift;
       document.getElementById('banner-subtitle').textContent = `${t.weekCount} ${upcomingShifts(0, 6).length}`;
       document.getElementById('banner-btn-text').textContent = t.openCalendar;
 
@@ -943,13 +957,13 @@
       const container = document.getElementById('filter-pills');
 
       const availableFilters = [
-        { key: 'myShifts', label: t.filters.myShifts },
-        { key: 'onShift', label: t.filters.onShift },
+        { key: 'myShifts', label: t.filters.myShifts, tint: 'bg-[#E5EDFF] text-[#170EB2]' },
+        { key: 'onShift', label: t.filters.onShift, tint: 'bg-[#ECF4DF] text-[#3B5A12]' },
       ];
 
       if (state.role === 'manager') {
-        availableFilters.push({ key: 'late', label: t.filters.late });
-        availableFilters.push({ key: 'timesheet', label: t.filters.timesheet });
+        availableFilters.push({ key: 'late', label: t.filters.late, tint: 'bg-[#FDE8DB] text-[#8A3F14]' });
+        availableFilters.push({ key: 'timesheet', label: t.filters.timesheet, tint: 'bg-[#F9E1EB] text-[#8A1C4A]' });
       } else if (state.activeFilter === 'late' || state.activeFilter === 'timesheet') {
         state.activeFilter = 'myShifts';
       }
@@ -957,14 +971,12 @@
       container.innerHTML = availableFilters
         .map((item) => {
           const isActive = state.activeFilter === item.key;
-          const classes = isActive
-            ? 'bg-[#0066FF] text-white shadow-sm'
-            : 'bg-white text-[#111827] hover:bg-slate-100 shadow-sm border border-slate-200/60';
+          const classes = isActive ? 'bg-[#170EB2] text-white' : item.tint;
           return `
             <button
               type="button"
               onclick="selectFilter('${item.key}')"
-              class="${classes} px-4 py-2.5 rounded-full text-[13.5px] font-semibold whitespace-nowrap transition-all active:scale-95"
+              class="${classes} h-11 px-4 rounded-full text-[15px] font-medium whitespace-nowrap"
             >
               ${item.label}
             </button>
@@ -981,6 +993,7 @@
       const countEl = document.getElementById('section-count');
       const q = state.searchQuery.trim().toLowerCase();
 
+      grid.classList.remove('animate');
       titleEl.textContent = t.sectionTitles[state.activeFilter];
       document.getElementById('empty-state-title').textContent = t.emptyTitle;
       document.getElementById('empty-state-desc').textContent = t.emptyDesc;
@@ -997,7 +1010,7 @@
       noteEl.classList.toggle('hidden', !note);
 
       if (state.activeFilter === 'myShifts') {
-        grid.className = 'grid grid-cols-2 gap-3';
+        grid.className = `grid grid-cols-2 gap-3${state.animate ? ' animate' : ''}`;
         const filtered = upcomingShifts(0, DAYS_AHEAD)
           .filter((item) => !q || dayFull(item.date).toLowerCase().includes(q) || dayShort(item.date).toLowerCase().includes(q) || item.time.includes(q))
           .slice(0, CARDS_MAX);
@@ -1018,18 +1031,18 @@
         grid.innerHTML = filtered
           .map((item) => {
             const isToday = item.n === 0;
-            const badgeStyle = isToday ? 'bg-emerald-50 text-[#16A34A]' : 'bg-blue-50 text-[#0066FF]';
+            const badgeStyle = isToday ? 'bg-[#DAF8DF] text-[#21763C]' : 'bg-[#E5EDFF] text-[#170EB2]';
             const badgeText = isToday ? t.today : item.n === 1 ? t.tomorrow : t.planned;
 
             return `
               <div
                 onclick="openMyShiftDetails(${item.n})"
-                class="bg-white rounded-[16px] p-3.5 shadow-card hover:shadow-cardHover active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[132px]"
+                class="press bg-white rounded-[28px] p-3.5 shadow-card hover:shadow-cardHover cursor-pointer flex flex-col justify-between min-h-[148px]"
               >
                 <div>
                   <!-- Верхняя строка: иконка смены + компактный статус-бейдж -->
                   <div class="flex items-start justify-between gap-1.5 mb-2.5">
-                    <div class="w-9 h-9 rounded-xl bg-blue-50 text-[#0066FF] flex items-center justify-center shrink-0">
+                    <div class="w-9 h-9 rounded-xl bg-[#E5EDFF] text-[#170EB2] flex items-center justify-center shrink-0">
                       <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                         <rect x="3" y="4" width="18" height="18" rx="3"/>
                         <line x1="16" y1="2" x2="16" y2="6"/>
@@ -1037,28 +1050,28 @@
                         <line x1="3" y1="10" x2="21" y2="10"/>
                       </svg>
                     </div>
-                    <span class="${badgeStyle} text-[11px] font-semibold px-2 py-0.5 rounded-full leading-tight">
+                    <span class="${badgeStyle} text-[12px] font-medium px-2 py-0.5 rounded-full leading-tight">
                       ${badgeText}
                     </span>
                   </div>
 
                   <!-- Заголовок: день недели с заглавной буквы -->
-                  <h4 class="text-[14px] font-bold text-[#111827] leading-snug mb-1">
+                  <h4 class="text-[16px] font-semibold text-[#161628] leading-snug mb-0.5">
                     ${dayShort(item.date)}
                   </h4>
 
                   <!-- Плановое время смены -->
-                  <p class="text-[12.5px] font-medium text-slate-600">
+                  <p class="text-[14px] text-[#68676F]">
                     ${item.time}
                   </p>
                 </div>
 
                 <!-- Нижняя строка: фактическая отметка + кнопка-стрелка -->
-                <div class="flex items-center justify-between pt-2.5 mt-2 border-t border-slate-100">
-                  <span class="text-[11.5px] font-medium text-slate-500 truncate">
+                <div class="flex items-center justify-between mt-3">
+                  <span class="text-[13px] font-medium text-[#68676F] truncate">
                     ${item.length}
                   </span>
-                  <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                  <span class="w-9 h-9 rounded-full bg-[#170EB2] text-white flex items-center justify-center shrink-0">
                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                       <polyline points="9 18 15 12 9 6"/>
                     </svg>
@@ -1072,7 +1085,7 @@
       }
 
       if (state.activeFilter === 'onShift' || state.activeFilter === 'late') {
-        grid.className = 'grid grid-cols-2 gap-3';
+        grid.className = `grid grid-cols-2 gap-3${state.animate ? ' animate' : ''}`;
         const filtered = TEAM_SHIFTS_DATA.filter((emp) => {
           const matchesTab =
             state.activeFilter === 'onShift'
@@ -1098,47 +1111,47 @@
           .map((emp) => {
             const isLate = emp.status === 'late';
             const badgeStyle = isLate
-              ? 'bg-orange-50 text-[#EA580C]'
-              : 'bg-emerald-50 text-[#16A34A]';
+              ? 'bg-[#FFEECD] text-[#955816]'
+              : 'bg-[#DAF8DF] text-[#21763C]';
             const badgeText = isLate ? `+${emp.lateMinutes} ${t.minutes}` : t.statuses.onShift;
             const branchShort = getBranch(emp.branchId).shortName[state.lang];
 
             return `
               <div
                 onclick="openEmployeeShiftDetails('${emp.id}')"
-                class="bg-white rounded-[16px] p-3.5 shadow-card hover:shadow-cardHover active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[132px]"
+                class="press bg-white rounded-[28px] p-3.5 shadow-card hover:shadow-cardHover cursor-pointer flex flex-col justify-between min-h-[148px]"
               >
                 <div>
                   <!-- Верхняя строка: аватар с инициалами + компактный статус-бейдж -->
                   <div class="flex items-start justify-between gap-1.5 mb-2.5">
-                    <div class="w-9 h-9 rounded-full ${emp.avatarBg} text-[12.5px] font-bold flex items-center justify-center shrink-0">
+                    <div class="w-9 h-9 rounded-full ${emp.avatarBg} text-[12.5px] font-semibold flex items-center justify-center shrink-0">
                       ${emp.initials}
                     </div>
-                    <span class="${badgeStyle} text-[11px] font-semibold px-2 py-0.5 rounded-full leading-tight">
+                    <span class="${badgeStyle} text-[12px] font-medium px-2 py-0.5 rounded-full leading-tight">
                       ${badgeText}
                     </span>
                   </div>
 
                   <!-- Имя сотрудника с заглавной буквы -->
-                  <h4 class="text-[14px] font-bold text-[#111827] leading-snug mb-1 truncate">
+                  <h4 class="text-[16px] font-semibold text-[#161628] leading-snug mb-0.5 truncate">
                     ${emp.name[state.lang]}
                   </h4>
 
                   <!-- Плановое время смены -->
-                  <p class="text-[12.5px] font-medium text-slate-600">
+                  <p class="text-[14px] text-[#68676F]">
                     ${emp.planTime}
                   </p>
-                  <p class="text-[11.5px] text-slate-400 mt-0.5">
+                  <p class="text-[13px] text-[#68676F] mt-0.5">
                     ${branchShort}
                   </p>
                 </div>
 
                 <!-- Нижняя строка: фактическая отметка + стрелка -->
-                <div class="flex items-center justify-between pt-2.5 mt-2 border-t border-slate-100">
-                  <span class="text-[11.5px] font-semibold ${isLate ? 'text-[#EA580C]' : 'text-[#16A34A]'} truncate">
+                <div class="flex items-center justify-between mt-3">
+                  <span class="text-[13px] font-medium ${isLate ? 'text-[#955816]' : 'text-[#21763C]'} truncate">
                     ${t.arrivedPrefix} ${emp.arrivedAt}
                   </span>
-                  <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                  <span class="w-9 h-9 rounded-full bg-[#170EB2] text-white flex items-center justify-center shrink-0">
                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                       <polyline points="9 18 15 12 9 6"/>
                     </svg>
@@ -1153,7 +1166,7 @@
 
       // Раздел «Табель» (только для управляющего)
       if (state.activeFilter === 'timesheet') {
-        grid.className = 'grid grid-cols-1 gap-3';
+        grid.className = `grid grid-cols-1 gap-3${state.animate ? ' animate' : ''}`;
         const filtered = TEAM_SHIFTS_DATA.filter((emp) => {
           if (!q) return true;
           const empName = emp.name[state.lang].toLowerCase();
@@ -1177,32 +1190,32 @@
             return `
               <div
                 onclick="openEmployeeShiftDetails('${emp.id}')"
-                class="bg-white rounded-[16px] p-4 shadow-card hover:shadow-cardHover active:scale-[0.99] transition-all cursor-pointer"
+                class="press bg-white rounded-[28px] p-4 shadow-card hover:shadow-cardHover cursor-pointer"
               >
                 <div class="flex items-center justify-between gap-3 mb-2.5">
                   <div class="flex items-center gap-3 min-w-0">
-                    <div class="w-10 h-10 rounded-full ${emp.avatarBg} text-[13px] font-bold flex items-center justify-center shrink-0">
+                    <div class="w-10 h-10 rounded-full ${emp.avatarBg} text-[13px] font-semibold flex items-center justify-center shrink-0">
                       ${emp.initials}
                     </div>
                     <div class="min-w-0">
-                      <h4 class="text-[14.5px] font-bold text-[#111827] truncate">${emp.name[state.lang]}</h4>
-                      <p class="text-[12px] text-slate-500 truncate">${emp.role[state.lang]} • ${branchShort}</p>
+                      <h4 class="text-[14.5px] font-semibold text-[#161628] truncate">${emp.name[state.lang]}</h4>
+                      <p class="text-[12px] text-[#68676F] truncate">${emp.role[state.lang]} • ${branchShort}</p>
                     </div>
                   </div>
                   <div class="text-right shrink-0">
-                    <span class="text-[14px] font-bold text-[#0066FF]">${emp.weekFactHours} ${t.sheets.hoursUnit}</span>
-                    <span class="block text-[11.5px] text-slate-400">${t.sheets.timesheetPlan} ${emp.weekPlanHours} ${t.sheets.hoursUnit}</span>
+                    <span class="text-[14px] font-semibold text-[#170EB2]">${emp.weekFactHours} ${t.sheets.hoursUnit}</span>
+                    <span class="block text-[13px] text-[#68676F]">${t.sheets.timesheetPlan} ${emp.weekPlanHours} ${t.sheets.hoursUnit}</span>
                   </div>
                 </div>
 
                 <!-- Прогресс отработанных часов -->
-                <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden mb-2">
-                  <div class="h-full rounded-full bg-[#0066FF]" style="width: ${pct}%"></div>
+                <div class="w-full h-2 rounded-full bg-[#ECEBE8] overflow-hidden mb-2">
+                  <div class="h-full rounded-full bg-[#170EB2]" style="width: ${pct}%"></div>
                 </div>
 
-                <div class="flex items-center justify-between text-[12px] text-slate-500">
-                  <span>${t.sheets.timesheetShifts} <strong class="text-[#111827]">${emp.shiftsCount}</strong></span>
-                  <span class="text-[#0066FF] font-semibold">${pct}%</span>
+                <div class="flex items-center justify-between text-[12px] text-[#68676F]">
+                  <span>${t.sheets.timesheetShifts} <strong class="text-[#161628]">${emp.shiftsCount}</strong></span>
+                  <span class="text-[#170EB2] font-medium">${pct}%</span>
                 </div>
               </div>
             `;
@@ -1235,6 +1248,7 @@
     }
 
     function handleSearchInput(val) {
+      state.animate = false;
       state.searchQuery = val;
       renderCardsSection();
     }
@@ -1249,10 +1263,13 @@
 
     function selectFilter(filterKey) {
       state.activeFilter = filterKey;
+      state.animate = true;
+      tap();
       renderAll();
     }
 
     function toggleClockStatus() {
+      tap();
       // Из бота — настоящая отметка: сканер QR и проверка места. Записывает и проверяет её бот, а не страница.
       if (FROM_BOT) {
         location.href = 'checkin.html' + location.hash;
@@ -1265,11 +1282,11 @@
       if (state.shiftStatus === 'not_started') {
         state.shiftStatus = 'active';
         state.clockInTime = nowTime;
-        showToast(`${t.example} ${t.sheets.clockInToast} ${nowTime}`, '#16A34A');
+        showToast(`${t.example} ${t.sheets.clockInToast} ${nowTime}`, '#21763C');
       } else if (state.shiftStatus === 'active') {
         state.shiftStatus = 'finished';
         state.clockOutTime = nowTime;
-        showToast(`${t.example} ${t.sheets.clockOutToast} ${nowTime}`, '#0066FF');
+        showToast(`${t.example} ${t.sheets.clockOutToast} ${nowTime}`, '#170EB2');
       } else {
         // Повторное открытие демо-смены при тестировании прототипа
         state.shiftStatus = 'not_started';
@@ -1285,7 +1302,7 @@
       const branch = getBranch(branchId);
       closeSheet();
       renderAll();
-      showToast(`${t.sheets.branchChangedToast} ${branch.shortName[state.lang]}`, '#0066FF');
+      showToast(`${t.sheets.branchChangedToast} ${branch.shortName[state.lang]}`, '#170EB2');
     }
 
     function setRole(newRole) {
@@ -1305,8 +1322,8 @@
       if (type === 'branch') {
         body.innerHTML = `
           <div class="mb-4">
-            <h3 class="text-[18px] font-bold text-[#111827]">${t.sheets.selectBranch}</h3>
-            <p class="text-[13px] text-slate-500 mt-0.5">${t.sheets.branchHint}</p>
+            <h3 class="text-[22px] leading-[28px] font-semibold pr-12 text-[#161628]">${t.sheets.selectBranch}</h3>
+            <p class="text-[13px] text-[#68676F] mt-0.5">${t.sheets.branchHint}</p>
           </div>
           <div class="space-y-2.5">
             ${BRANCHES.map((b) => {
@@ -1315,15 +1332,15 @@
                 <button
                   type="button"
                   onclick="selectBranch('${b.id}')"
-                  class="w-full text-left p-3.5 rounded-[16px] border transition-all flex items-center justify-between gap-3 ${
+                  class="w-full text-left p-3.5 rounded-[20px] border flex items-center justify-between gap-3 ${
                     isSelected
-                      ? 'border-[#0066FF] bg-blue-50/60'
+                      ? 'border-[#170EB2] bg-[#E5EDFF]'
                       : 'border-slate-200 bg-white hover:bg-slate-50'
                   }"
                 >
                   <div class="flex items-start gap-3 min-w-0">
                     <div class="w-9 h-9 rounded-xl ${
-                      isSelected ? 'bg-[#0066FF] text-white' : 'bg-slate-100 text-slate-600'
+                      isSelected ? 'bg-[#170EB2] text-white' : 'bg-[#ECEBE8] text-[#68676F]'
                     } flex items-center justify-center shrink-0 mt-0.5">
                       <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 21s-7-6.1-7-11.5a7 7 0 1 1 14 0C19 14.9 12 21 12 21z"/>
@@ -1331,12 +1348,12 @@
                       </svg>
                     </div>
                     <div class="min-w-0">
-                      <p class="text-[14.5px] font-bold text-[#111827] truncate">${b.fullLabel[state.lang]}</p>
+                      <p class="text-[16px] font-semibold text-[#161628] truncate">${b.fullLabel[state.lang]}</p>
                     </div>
                   </div>
                   ${
                     isSelected
-                      ? `<span class="text-[11.5px] font-bold text-[#0066FF] bg-white px-2.5 py-1 rounded-full shadow-sm shrink-0">${t.sheets.activeBadge}</span>`
+                      ? `<span class="text-[13px] font-semibold text-[#170EB2] bg-white px-2.5 py-1 rounded-full shadow-sm shrink-0">${t.sheets.activeBadge}</span>`
                       : ''
                   }
                 </button>
@@ -1350,31 +1367,31 @@
 
         body.innerHTML = `
           <div class="mb-4">
-            <h3 class="text-[18px] font-bold text-[#111827]">${t.sheets.profileTitle}</h3>
+            <h3 class="text-[22px] leading-[28px] font-semibold pr-12 text-[#161628]">${t.sheets.profileTitle}</h3>
           </div>
 
-          <div class="bg-[#F5F6F8] rounded-[16px] p-4 flex items-center gap-3.5 mb-4">
-            <div class="w-12 h-12 rounded-full bg-[#0066FF] text-white font-bold text-[16px] flex items-center justify-center shrink-0">
+          <div class="bg-white rounded-[28px] p-4 flex items-center gap-3.5 mb-4">
+            <div class="w-12 h-12 rounded-full bg-[#170EB2] text-white font-semibold text-[16px] flex items-center justify-center shrink-0">
               <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
                 <circle cx="12" cy="7" r="4"/>
               </svg>
             </div>
             <div class="min-w-0">
-              <h4 class="text-[16px] font-bold text-[#111827]">${t.myProfile}</h4>
-              <p class="text-[13px] text-slate-500">${positionText}</p>
+              <h4 class="text-[16px] font-semibold text-[#161628]">${t.myProfile}</h4>
+              <p class="text-[13px] text-[#68676F]">${positionText}</p>
             </div>
           </div>
 
           <!-- Переключатель роли для демонстрации прав доступа -->
           <div class="mb-4">
-            <label class="block text-[12.5px] font-semibold text-slate-600 mb-2">${t.sheets.roleLabel}</label>
-            <div class="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">
+            <label class="block text-[12.5px] font-medium text-[#68676F] mb-2">${t.sheets.roleLabel}</label>
+            <div class="grid grid-cols-2 gap-2 p-1 bg-[#ECEBE8] rounded-full">
               <button
                 type="button"
                 onclick="setRole('manager')"
-                class="py-2.5 rounded-xl text-[13.5px] font-semibold transition-all ${
-                  isManager ? 'bg-white text-[#0066FF] shadow-sm' : 'text-slate-600'
+                class="py-2.5 rounded-full text-[15px] font-medium ${
+                  isManager ? 'bg-white text-[#170EB2] shadow-sm' : 'text-[#68676F]'
                 }"
               >
                 ${t.sheets.roleManager}
@@ -1382,20 +1399,20 @@
               <button
                 type="button"
                 onclick="setRole('staff')"
-                class="py-2.5 rounded-xl text-[13.5px] font-semibold transition-all ${
-                  !isManager ? 'bg-white text-[#0066FF] shadow-sm' : 'text-slate-600'
+                class="py-2.5 rounded-full text-[15px] font-medium ${
+                  !isManager ? 'bg-white text-[#170EB2] shadow-sm' : 'text-[#68676F]'
                 }"
               >
                 ${t.sheets.roleStaff}
               </button>
             </div>
-            <p class="text-[11.5px] text-slate-500 mt-1.5">${t.example} ${t.sheets.roleHint}</p>
+            <p class="text-[13px] text-[#68676F] mt-1.5">${t.example} ${t.sheets.roleHint}</p>
           </div>
 
           <button
             type="button"
             onclick="closeSheet()"
-            class="w-full py-3 rounded-2xl bg-[#0066FF] text-white font-semibold text-[14.5px]"
+            class="w-full h-14 rounded-full bg-[#170EB2] text-white font-medium text-[16px]"
           >
             ${t.sheets.closeBtn}
           </button>
@@ -1406,59 +1423,63 @@
         body.innerHTML = `
           <div class="flex items-start justify-between gap-3 mb-4">
             <div>
-              <span class="inline-block text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full ${payload.badgeClass} mb-1.5">
+              <span class="inline-block text-[13px] font-medium px-2.5 py-0.5 rounded-full ${payload.badgeClass} mb-1.5">
                 ${payload.badgeText}
               </span>
-              <h3 class="text-[18px] font-bold text-[#111827]">${payload.title}</h3>
-              <p class="text-[13px] text-slate-500">${payload.subtitle}</p>
+              <h3 class="text-[22px] leading-[28px] font-semibold pr-12 text-[#161628]">${payload.title}</h3>
+              <p class="text-[13px] text-[#68676F]">${payload.subtitle}</p>
             </div>
           </div>
 
           <div class="space-y-2.5 mb-5">
             ${payload.branchName === undefined ? '' : `
-            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
-              <span class="text-[13px] text-slate-500">${t.sheets.detailBranch}</span>
-              <span class="text-[13.5px] font-semibold text-[#111827]">${payload.branchName}</span>
+            <div class="flex items-center justify-between p-3.5 rounded-[20px] bg-white">
+              <span class="text-[13px] text-[#68676F]">${t.sheets.detailBranch}</span>
+              <span class="text-[15px] font-medium text-[#161628]">${payload.branchName}</span>
             </div>`}
-            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
-              <span class="text-[13px] text-slate-500">${t.sheets.detailPlan}</span>
-              <span class="text-[13.5px] font-semibold text-[#111827]">${payload.planTime}</span>
+            <div class="flex items-center justify-between p-3.5 rounded-[20px] bg-white">
+              <span class="text-[13px] text-[#68676F]">${t.sheets.detailPlan}</span>
+              <span class="text-[15px] font-medium text-[#161628]">${payload.planTime}</span>
             </div>
             ${payload.factTime === undefined ? '' : `
-            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
-              <span class="text-[13px] text-slate-500">${t.sheets.detailFact}</span>
-              <span class="text-[13.5px] font-semibold ${payload.factColor}">${payload.factTime}</span>
+            <div class="flex items-center justify-between p-3.5 rounded-[20px] bg-white">
+              <span class="text-[13px] text-[#68676F]">${t.sheets.detailFact}</span>
+              <span class="text-[15px] font-medium ${payload.factColor}">${payload.factTime}</span>
             </div>`}
             ${payload.breakTime === undefined ? '' : `
-            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
-              <span class="text-[13px] text-slate-500">${t.sheets.detailBreak}</span>
-              <span class="text-[13.5px] font-semibold text-[#111827]">${payload.breakTime}</span>
+            <div class="flex items-center justify-between p-3.5 rounded-[20px] bg-white">
+              <span class="text-[13px] text-[#68676F]">${t.sheets.detailBreak}</span>
+              <span class="text-[15px] font-medium text-[#161628]">${payload.breakTime}</span>
             </div>`}
             ${payload.geoVerified === undefined ? '' : `
-            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
-              <span class="text-[13px] text-slate-500">${t.sheets.detailGeo}</span>
-              <span class="text-[12.5px] font-semibold ${payload.geoVerified ? 'text-[#16A34A]' : 'text-slate-500'}">
+            <div class="flex items-center justify-between p-3.5 rounded-[20px] bg-white">
+              <span class="text-[13px] text-[#68676F]">${t.sheets.detailGeo}</span>
+              <span class="text-[12.5px] font-medium ${payload.geoVerified ? 'text-[#21763C]' : 'text-[#68676F]'}">
                 ${payload.geoVerified ? t.sheets.geoVerified : t.sheets.geoPending}
               </span>
             </div>`}
             ${payload.length ? `
-            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-[#F5F6F8]">
-              <span class="text-[13px] text-slate-500">${t.duration}</span>
-              <span class="text-[13.5px] font-semibold text-[#111827]">${payload.length}</span>
+            <div class="flex items-center justify-between p-3.5 rounded-[20px] bg-white">
+              <span class="text-[13px] text-[#68676F]">${t.duration}</span>
+              <span class="text-[15px] font-medium text-[#161628]">${payload.length}</span>
             </div>` : ''}
           </div>
 
           <button
             type="button"
             onclick="closeSheet()"
-            class="w-full py-3 rounded-2xl bg-[#0066FF] text-white font-semibold text-[14.5px] hover:bg-[#0052CC] transition-colors"
+            class="w-full h-14 rounded-full bg-[#170EB2] text-white font-medium text-[16px] hover:bg-[#0E0C82]"
           >
             ${t.sheets.closeBtn}
           </button>
         `;
       }
 
+      clearTimeout(state.sheetTimer);
       overlay.classList.remove('hidden');
+      overlay.getBoundingClientRect();              // чтобы лист выехал, а не появился сразу
+      overlay.classList.add('sheet-open');
+      tap();
     }
 
     function renderCalendarSheet() {
@@ -1480,28 +1501,28 @@
       for (let day = 1; day <= daysInMonth; day++) {
         const info = dayInfo(day);
         const isSelected = day === selectedDay;
-        let bgClass = 'bg-[#F5F6F8] text-slate-600';
+        let bgClass = 'bg-white text-[#161628]';
         let dotHtml = '';
 
         if (info?.type === 'work') {
           bgClass = isSelected
-            ? 'bg-[#0066FF] text-white font-bold shadow-sm'
-            : 'bg-blue-50 text-[#0066FF] font-semibold';
-          dotHtml = `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#FFD600]' : 'bg-[#0066FF]'} mt-0.5"></span>`;
+            ? 'bg-[#170EB2] text-white font-semibold shadow-sm'
+            : 'bg-[#E5EDFF] text-[#170EB2] font-medium';
+          dotHtml = `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-[#F5C842]' : 'bg-[#170EB2]'} mt-0.5"></span>`;
         } else if (info?.type === 'done') {
           bgClass = isSelected
-            ? 'bg-[#16A34A] text-white font-bold shadow-sm'
-            : 'bg-emerald-50 text-[#16A34A] font-semibold';
-          dotHtml = `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : 'bg-[#16A34A]'} mt-0.5"></span>`;
+            ? 'bg-[#21763C] text-white font-semibold shadow-sm'
+            : 'bg-[#DAF8DF] text-[#21763C] font-medium';
+          dotHtml = `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : 'bg-[#21763C]'} mt-0.5"></span>`;
         } else if (isSelected) {
-          bgClass = 'bg-slate-800 text-white font-bold';
+          bgClass = 'bg-slate-800 text-white font-semibold';
         }
 
         cellsHtml += `
           <button
             type="button"
             onclick="selectCalendarDay(${day})"
-            class="h-11 rounded-xl flex flex-col items-center justify-center text-[13px] transition-all ${bgClass}"
+            class="h-11 rounded-[14px] flex flex-col items-center justify-center text-[13px] ${bgClass}"
           >
             <span>${day}</span>
             ${dotHtml}
@@ -1511,42 +1532,42 @@
 
       const selectedInfoHtml = dayShift.type
         ? `
-          <div class="p-3.5 rounded-2xl bg-[#F5F6F8] border border-slate-200/70">
+          <div class="p-3.5 rounded-[20px] bg-white">
             <div class="flex items-center justify-between mb-1">
-              <span class="text-[14px] font-bold text-[#111827]">${dayFull(dayShift.date)}</span>
-              <span class="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full ${
-                dayShift.type === 'done' ? 'bg-emerald-50 text-[#16A34A]' : 'bg-blue-50 text-[#0066FF]'
+              <span class="text-[14px] font-semibold text-[#161628]">${dayFull(dayShift.date)}</span>
+              <span class="text-[13px] font-medium px-2.5 py-0.5 rounded-full ${
+                dayShift.type === 'done' ? 'bg-[#DAF8DF] text-[#21763C]' : 'bg-[#E5EDFF] text-[#170EB2]'
               }">
                 ${dayShift.type === 'done' ? t.past : t.planned}
               </span>
             </div>
-            <p class="text-[13px] font-medium text-slate-700">${dayShift.time}</p>
+            <p class="text-[13px] font-medium text-[#161628]">${dayShift.time}</p>
           </div>
         `
         : `
-          <div class="p-3.5 rounded-2xl bg-[#F5F6F8] border border-slate-200/70">
-            <p class="text-[14px] font-bold text-[#111827] mb-0.5">${dayFull(dayShift.date)}</p>
-            <p class="text-[12.5px] text-slate-500">${dayShift.kind === 'off' ? t.sheets.dayOffTitle : t.sheets.dayOffDesc}</p>
+          <div class="p-3.5 rounded-[20px] bg-white">
+            <p class="text-[14px] font-semibold text-[#161628] mb-0.5">${dayFull(dayShift.date)}</p>
+            <p class="text-[12.5px] text-[#68676F]">${dayShift.kind === 'off' ? t.sheets.dayOffTitle : t.sheets.dayOffDesc}</p>
           </div>
         `;
 
       body.innerHTML = `
         <div class="flex items-center justify-between mb-3">
           <div>
-            <h3 class="text-[18px] font-bold text-[#111827]">${t.sheets.calendarTitle}</h3>
-            <p class="text-[13px] font-medium text-slate-500">${monthTitle}</p>
+            <h3 class="text-[22px] leading-[28px] font-semibold pr-12 text-[#161628]">${t.sheets.calendarTitle}</h3>
+            <p class="text-[13px] font-medium text-[#68676F]">${monthTitle}</p>
           </div>
         </div>
 
         <!-- Легенда -->
-        <div class="flex items-center gap-4 text-[11.5px] font-medium text-slate-600 mb-3">
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#0066FF]"></span>${t.sheets.legendWork}</span>
-          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#16A34A]"></span>${t.past}</span>
+        <div class="flex items-center gap-4 text-[13px] font-medium text-[#68676F] mb-3">
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#170EB2]"></span>${t.sheets.legendWork}</span>
+          <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#21763C]"></span>${t.past}</span>
           <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>${t.sheets.legendOff}</span>
         </div>
 
         <!-- Дни недели -->
-        <div class="grid grid-cols-7 gap-1.5 text-center text-[11.5px] font-semibold text-slate-400 mb-1.5">
+        <div class="grid grid-cols-7 gap-1.5 text-center text-[13px] font-medium text-[#68676F] mb-1.5">
           ${t.sheets.weekdays.map((wd) => `<div>${wd}</div>`).join('')}
         </div>
 
@@ -1566,7 +1587,10 @@
     }
 
     function closeSheet() {
-      document.getElementById('sheet-overlay').classList.add('hidden');
+      const overlay = document.getElementById('sheet-overlay');
+      overlay.classList.remove('sheet-open');
+      clearTimeout(state.sheetTimer);
+      state.sheetTimer = setTimeout(() => overlay.classList.add('hidden'), 240);
     }
 
     /* =====================================================================
@@ -1584,7 +1608,7 @@
         title: dayFull(date),
         subtitle: t.sheets.shiftDetailsTitle,
         badgeText: n === 0 ? t.today : n === 1 ? t.tomorrow : t.planned,
-        badgeClass: n === 0 ? 'bg-emerald-50 text-[#16A34A]' : 'bg-blue-50 text-[#0066FF]',
+        badgeClass: n === 0 ? 'bg-[#DAF8DF] text-[#21763C]' : 'bg-[#E5EDFF] text-[#170EB2]',
         planTime: shift.kind === 'work' ? shift.time : shift.kind === 'off' ? t.sheets.dayOffTitle : t.noShiftToday,
         length: shift.length,
       });
@@ -1605,11 +1629,11 @@
           : emp.status === 'completed'
           ? t.statuses.completed
           : t.statuses.onShift,
-        badgeClass: isLate ? 'bg-orange-50 text-[#EA580C]' : 'bg-emerald-50 text-[#16A34A]',
+        badgeClass: isLate ? 'bg-[#FFEECD] text-[#955816]' : 'bg-[#DAF8DF] text-[#21763C]',
         branchName: branch.headerName[state.lang],
         planTime: emp.planTime,
         factTime: `${t.arrivedPrefix} ${emp.arrivedAt}`,
-        factColor: isLate ? 'text-[#EA580C]' : 'text-[#16A34A]',
+        factColor: isLate ? 'text-[#955816]' : 'text-[#21763C]',
         breakTime: emp.breakTime,
         geoVerified: true,
       });
@@ -1617,7 +1641,11 @@
 
     // Инициализация интерфейса при загрузке
     window.addEventListener('DOMContentLoaded', () => {
-      if (tg) { tg.ready(); tg.expand(); }
+      if (tg) {
+        tg.ready();
+        tg.expand();
+        try { if (tg.isVersionAtLeast('6.1')) { tg.setHeaderColor('#170EB2'); tg.setBackgroundColor('#F4F4F2'); } } catch (_) {}
+      }
       renderAll();
     });
   </script>
