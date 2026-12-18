@@ -17,9 +17,20 @@ from core.knowledge import (
     list_knowledge,
     seed_default_knowledge,
 )
+from core.permissions import Permission, require_permission
 
 router = APIRouter(prefix="/api/v1", tags=["knowledge"])
 _assistant = DefaultKnowledgeAssistant()
+
+
+def _knowledge_branch(user, requested_branch_id: int | None) -> int | None:
+    """Branch whose knowledge the user reads: their own by default.
+
+    A requested branch must pass can_access_branch: own branch, or any branch
+    for network-wide roles. Otherwise PermissionDeniedError -> 403.
+    """
+    require_permission(user, Permission.VIEW_KNOWLEDGE, target_branch_id=requested_branch_id)
+    return user["branch_id"] if requested_branch_id is None else requested_branch_id
 
 
 @router.get("/knowledge")
@@ -28,8 +39,8 @@ async def get_knowledge(
     branch_id: int | None = Query(default=None, gt=0),
     user=Depends(get_current_user),
 ):
+    eff_branch = _knowledge_branch(user, branch_id)
     await seed_default_knowledge()
-    eff_branch = branch_id if branch_id is not None else user["branch_id"]
     items = await list_knowledge(category=category, branch_id=eff_branch)
     return {"items": items}
 
@@ -68,7 +79,7 @@ async def complete_checklist(
 
 @router.post("/assistant/ask")
 async def ask_assistant(body: AssistantAskRequest, user=Depends(get_current_user)):
+    eff_branch = _knowledge_branch(user, body.branch_id)
     await seed_default_knowledge()
-    eff_branch = body.branch_id if body.branch_id is not None else user["branch_id"]
     answer = await _assistant.answer_onboarding_question(user["telegram_id"], eff_branch, body.question)
     return {"answer": answer}
