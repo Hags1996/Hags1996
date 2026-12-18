@@ -16,8 +16,8 @@ NETWORK_IDS = {
     db.ROLE_OPS_DIRECTOR: 1005,
     db.ROLE_OWNER: 1006,
 }
-SECRET_B = "Branch B only note"
-SECRET_A = "Branch A only note"
+NOTE_B = "Branch B only note"
+NOTE_A = "Branch A only note"
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def branches(api_client):  # noqa: F811
 
     a_id, b_id = asyncio.run(seed())
     admin_hdrs = auth_headers(ADMIN_ID, db.ROLE_SUPERADMIN)
-    for bid, title in ((a_id, SECRET_A), (b_id, SECRET_B)):
+    for bid, title in ((a_id, NOTE_A), (b_id, NOTE_B)):
         resp = api_client.post(
             "/api/v1/knowledge",
             headers=admin_hdrs,
@@ -58,11 +58,11 @@ def test_knowledge_own_branch_ok(api_client, branches):  # noqa: F811
 
     default = api_client.get("/api/v1/knowledge", headers=hdrs)
     assert default.status_code == 200
-    assert SECRET_A in _titles(default) and SECRET_B not in _titles(default)
+    assert NOTE_A in _titles(default) and NOTE_B not in _titles(default)
 
     own = api_client.get(f"/api/v1/knowledge?branch_id={a_id}", headers=hdrs)
     assert own.status_code == 200
-    assert SECRET_A in _titles(own) and SECRET_B not in _titles(own)
+    assert NOTE_A in _titles(own) and NOTE_B not in _titles(own)
 
 
 @pytest.mark.parametrize(
@@ -73,7 +73,7 @@ def test_knowledge_other_branch_forbidden(api_client, branches, uid, role):  # n
     _, b_id = branches
     resp = api_client.get(f"/api/v1/knowledge?branch_id={b_id}", headers=auth_headers(uid, role))
     assert resp.status_code == 403
-    assert SECRET_B not in resp.text
+    assert NOTE_B not in resp.text
 
 
 @pytest.mark.parametrize("role", [db.ROLE_HR, db.ROLE_OPS_DIRECTOR, db.ROLE_OWNER])
@@ -81,14 +81,14 @@ def test_knowledge_other_branch_network_role_ok(api_client, branches, role):  # 
     _, b_id = branches
     resp = api_client.get(f"/api/v1/knowledge?branch_id={b_id}", headers=auth_headers(NETWORK_IDS[role], role))
     assert resp.status_code == 200
-    assert SECRET_B in _titles(resp) and SECRET_A not in _titles(resp)
+    assert NOTE_B in _titles(resp) and NOTE_A not in _titles(resp)
 
 
 def test_knowledge_other_branch_superadmin_ok(api_client, branches):  # noqa: F811
     _, b_id = branches
     resp = api_client.get(f"/api/v1/knowledge?branch_id={b_id}", headers=auth_headers(ADMIN_ID, db.ROLE_SUPERADMIN))
     assert resp.status_code == 200
-    assert SECRET_B in _titles(resp)
+    assert NOTE_B in _titles(resp)
 
 
 # --- POST /api/v1/assistant/ask {branch_id} ---
@@ -106,11 +106,11 @@ def test_assistant_own_branch_ok(api_client, branches):  # noqa: F811
 
     default = _ask(api_client, hdrs)
     assert default.status_code == 200
-    assert SECRET_B not in default.json()["answer"]
+    assert NOTE_B not in default.json()["answer"]
 
     own = _ask(api_client, hdrs, a_id)
     assert own.status_code == 200
-    assert SECRET_A in own.json()["answer"]
+    assert NOTE_A in own.json()["answer"]
 
 
 @pytest.mark.parametrize(
@@ -121,7 +121,7 @@ def test_assistant_other_branch_forbidden(api_client, branches, uid, role):  # n
     _, b_id = branches
     resp = _ask(api_client, auth_headers(uid, role), b_id)
     assert resp.status_code == 403
-    assert SECRET_B not in resp.text
+    assert NOTE_B not in resp.text
 
 
 @pytest.mark.parametrize("role", [db.ROLE_HR, db.ROLE_OPS_DIRECTOR, db.ROLE_OWNER])
@@ -129,4 +129,4 @@ def test_assistant_other_branch_network_role_ok(api_client, branches, role):  # 
     _, b_id = branches
     resp = _ask(api_client, auth_headers(NETWORK_IDS[role], role), b_id)
     assert resp.status_code == 200
-    assert SECRET_B in resp.json()["answer"]
+    assert NOTE_B in resp.json()["answer"]
