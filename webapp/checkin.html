@@ -29,6 +29,10 @@
   const key = 'smena_checkin_device_v1';
   const validDevice = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   const supported = version => tg && tg.isVersionAtLeast(version);
+  // mode=nfc: the bot opened this page after the phone read an NFC sticker; no camera, the code is in the URL.
+  const params = new URLSearchParams(location.search);
+  const nfcMode = params.get('mode') === 'nfc';
+  const nfcCode = params.get('code') || '';
   let attempt = 0, scanning = false, sending = false, scanned = false, scanTimer, devicePromise;
 
   // DeviceStorage is local to this device and bot (Bot API 9.0), never CloudStorage.
@@ -118,6 +122,47 @@
     retry.disabled = false;
     status.textContent = message;
   }
+  function deviceOnce() {
+    // Catch immediately: a storage error must not create an unhandled rejection.
+    if (!devicePromise) devicePromise = deviceTag().then(value => ({value}), () => {
+      devicePromise = null;
+      return {error: true};
+    });
+    return devicePromise;
+  }
+  // Same data for QR and NFC: {kind, code, lat, lon, acc, dev}.
+  function sendCheckin(id, code, geo, device) {
+    Promise.all([geo, device]).then(([position, tag]) => {
+      if (id !== attempt) return;
+      if (tag.error) {
+        stop('Не удалось сохранить привязку телефона. Разрешите хранение данных и попробуйте ещё раз.');
+        return;
+      }
+      sending = true;
+      try {
+        tg.sendData(JSON.stringify({kind: 'checkin', code, ...position, dev: tag.value}));
+        status.textContent = 'Данные отправлены. Результат отметки появится в боте.';
+      } catch (_) {
+        sending = false;
+        stop(nfcMode ? 'Не удалось отправить отметку. Приложите телефон к метке ещё раз.' :
+          'Не удалось отправить отметку. Откройте приложение кнопкой в боте и повторите сканирование.');
+      }
+    });
+  }
+  function startNfc() {
+    if (sending) return;
+    if (!tg || !tg.platform || tg.platform === 'unknown') {
+      stop('Откройте отметку кнопкой «✅ Подтвердить приход» в боте Telegram.'); return;
+    }
+    if (!/^nfc_[a-z0-9]{1,20}_[0-9a-f]{10}$/.test(nfcCode)) {
+      stop('Метка не распознана. Приложите телефон к NFC-метке на точке ещё раз.'); return;
+    }
+    const id = ++attempt;
+    retry.disabled = true;
+    status.textContent = 'Отмечаем приход по метке…';
+    geoStatus.textContent = '📍 Определяем геопозицию…';
+    sendCheckin(id, nfcCode, locationData(id), deviceOnce());
+  }
   function start() {
     if (scanning || sending) return;
     if (!tg || !tg.platform || tg.platform === 'unknown') {
@@ -133,12 +178,7 @@
     status.textContent = 'Наведите камеру на QR точки. Если камера недоступна, разрешите её для Telegram в настройках телефона.';
     geoStatus.textContent = '📍 Определяем геопозицию…';
     const geo = locationData(id);
-    // Catch immediately: a storage error must not create an unhandled rejection.
-    if (!devicePromise) devicePromise = deviceTag().then(value => ({value}), () => {
-      devicePromise = null;
-      return {error: true};
-    });
-    const device = devicePromise;
+    const device = deviceOnce();
     scanTimer = setTimeout(() => {
       if (id !== attempt || scanned) return;
       try { tg.closeScanQrPopup(); } catch (_) {}
@@ -154,33 +194,23 @@
         scanned = true;
         clearTimeout(scanTimer);
         status.textContent = 'QR прочитан. Завершаем проверку…';
-        Promise.all([geo, device]).then(([position, tag]) => {
-          if (id !== attempt) return;
-          if (tag.error) {
-            stop('Не удалось сохранить привязку телефона. Разрешите хранение данных и попробуйте ещё раз.');
-            return;
-          }
-          sending = true;
-          try {
-            tg.sendData(JSON.stringify({kind: 'checkin', code: text.trim(), ...position, dev: tag.value}));
-            status.textContent = 'Данные отправлены. Результат отметки появится в боте.';
-          } catch (_) {
-            sending = false;
-            stop('Не удалось отправить отметку. Откройте приложение кнопкой в боте и повторите сканирование.');
-          }
-        });
+        sendCheckin(id, text.trim(), geo, device);
         return true;
       });
     } catch (_) { stop('Не удалось открыть камеру. Разрешите доступ к камере для Telegram и попробуйте ещё раз.'); }
   }
-  retry.addEventListener('click', start);
+  if (nfcMode) {
+    retry.textContent = '🔄 Отметиться ещё раз';
+    status.textContent = 'Отмечаем приход по метке…';
+  }
+  retry.addEventListener('click', nfcMode ? startNfc : start);
   if (tg) {
     tg.ready();
     tg.onEvent('scanQrPopupClosed', () => {
       if (scanning && !scanned) stop('Сканер закрыт. Нажмите «Сканировать ещё раз». Если камера не открылась, проверьте разрешения Telegram.');
     });
   }
-  start();
+  if (nfcMode) startNfc(); else start();
 })();
 </script>
 </body>
