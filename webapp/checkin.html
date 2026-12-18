@@ -89,8 +89,9 @@
         clearTimeout(timer);
         const valid = data && Number.isFinite(data.lat) && Number.isFinite(data.lon)
           && Math.abs(data.lat) <= 90 && Math.abs(data.lon) <= 180;
-        if (id === attempt) geoStatus.textContent = valid ? '📍 Геопозиция получена.' :
-          '📍 Геопозиция недоступна. Разрешите её для Telegram в настройках телефона. Место отметки будет под вопросом.';
+        // Same screen with or without a location: the bot decides, and a refusal without
+        // geolocation is not explained to the employee (student's decision, lesson 18.12).
+        if (id === attempt) geoStatus.textContent = '';
         resolve(valid ? data : {lat: null, lon: null, acc: null});
       };
       const timer = setTimeout(() => finish(null), 10000);

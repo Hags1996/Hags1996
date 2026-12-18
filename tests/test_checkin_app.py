@@ -60,14 +60,10 @@ def consent(tg):
     assert any('отсканируйте QR ещё раз' in t for t in tg.texts_to(replies, WORKER))
 
 
+# Без геопозиции и дальше 190 м — отказ, это в test_checkin_rules.py (QR и NFC)
 @pytest.mark.parametrize('point,lat,lon,note', [
     (True, 10.5, 20.25, geo.GEO_OK),
     (False, 10.5, 20.25, geo.GEO_NO_POINT),
-    (True, None, None, geo.GEO_MISSING),
-    (True, 91, 0, geo.GEO_MISSING),
-    (True, True, False, geo.GEO_MISSING),
-    (True, 'NaN', 0, geo.GEO_MISSING),
-    (True, [], {}, geo.GEO_MISSING),
 ])
 def test_place(app, point, lat, lon, note):
     if point:

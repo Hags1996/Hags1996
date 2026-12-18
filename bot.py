@@ -1104,6 +1104,13 @@ DEVICE_REFUSED_TEXT = (
     "❌ Отмечаться можно только с телефона, привязанного к вашему аккаунту. "
     "Сменить телефон — через Управляющего"
 )
+# Отказы по месту (урок 18.12), приход не записывается. Без геопозиции причину сотруднику
+# не называем, чтобы не подсказывать подмену геопозиции (решение ученика).
+CHECKIN_TOO_FAR_TEXT = (
+    "⚠️ Прошу прощения, ваша отметка слишком далеко, приход не записан, "
+    "<b>обратитесь к администратору</b>"
+)
+CHECKIN_NO_GEO_TEXT = "⚠️ Прошу прощения, приход не записан, <b>обратитесь к администратору</b>"
 
 # Точка филиала для проверки геопозиции из мини-приложения
 GEO_BAD_TEXT = "❗️ Не получилось прочитать геопозицию. Отправьте её ещё раз."
@@ -1229,19 +1236,21 @@ async def qr_checkin(message: telebot.types.Message, user, payload: str, data: d
         place = (None, None, geo.GEO_NO_POINT)
     elif (type(lat) not in (int, float) or type(lon) not in (int, float)
           or not (-90 <= lat <= 90 and -180 <= lon <= 180)):
-        place = (None, None, geo.GEO_MISSING)
+        # нет геопозиции (или она негодная) — отказ, ничего не записываем
+        logger.info("checkin: отказ, нет геопозиции, %s, филиал %s", uid_tag(user_id), branch_code)
+        await bot.send_message(message.chat.id, CHECKIN_NO_GEO_TEXT, parse_mode="HTML")
+        return
     else:
         # Невалидная погрешность не расширяет допустимое расстояние.
         if not isinstance(acc, (int, float)) or isinstance(acc, bool) or not (0 <= acc <= 1_000_000_000):
             acc = None
         place = geo.assess(point['lat'], point['lon'], float(lat), float(lon), acc)
-        # дальше 190 м — отказ; от «на месте» до 190 м приход пишется «под вопросом»
-        if place[0] > geo.POINT_RADIUS_M + geo.MAX_ACCURACY_M:
-            await bot.send_message(
-                message.chat.id,
-                "⚠️ Прошу прощения, ваша отметка слишком далеко, приход не записан, "
-                "<b>обратитесь к администратору</b>",
-                parse_mode="HTML")
+        # дальше 190 м — отказ; от «на месте» до 190 м приход пишется «под вопросом».
+        # Сравниваем точное расстояние, а не округлённое: 190,3 м — уже дальше 190 м.
+        if geo.distance_m(point['lat'], point['lon'], float(lat), float(lon)) > geo.REFUSE_RADIUS_M:
+            logger.info("checkin: отказ, дальше %s м, %s, филиал %s",
+                        geo.REFUSE_RADIUS_M, uid_tag(user_id), branch_code)
+            await bot.send_message(message.chat.id, CHECKIN_TOO_FAR_TEXT, parse_mode="HTML")
             return
     await record_checkin(message, user, branch, branch_code, ts, place)
 
@@ -1363,8 +1372,9 @@ async def start_setpoint(chat_id: int, user_id: int, branch: str):
         f"📍 <b>Точка филиала «{esc(branch)}»</b>\n"
         "Пришлите геопозицию точки: стоя у входа — 📎 → Геопозиция → «Отправить свою геопозицию», "
         "или выберите место на карте.\n"
-        f"При отметке по QR сотрудник «на месте», если он не дальше {geo.POINT_RADIUS_M} м от точки "
-        f"(плюс погрешность телефона, не больше {geo.MAX_ACCURACY_M} м).\n"
+        f"При отметке по QR и NFC сотрудник «на месте», если он не дальше {geo.POINT_RADIUS_M} м от точки "
+        f"(плюс погрешность телефона, не больше {geo.MAX_ACCURACY_M} м); дальше, до {geo.REFUSE_RADIUS_M} м, — "
+        f"«под вопросом». Дальше {geo.REFUSE_RADIUS_M} м или без геопозиции приход не записывается.\n"
         f"{now_line}\n\n<i>Для отмены введите /cancel</i>",
         parse_mode="HTML"
     )
@@ -1472,7 +1482,8 @@ async def send_nfc_link(chat_id: int, user_id: int, branch: str):
         "2. «Записать» → «Добавить запись» → «Ссылка/URL» → вставьте ссылку → «Записать».\n"
         "3. Приложите метку к телефону — ссылка запишется. Наклейте метку у входа.\n\n"
         f"<i>Сотрудник прикладывает телефон к метке и нажимает в боте «{BTN_NFC_CONFIRM}». "
-        "Ссылка постоянная, её можно скопировать — поэтому место отметки сверяется с точкой филиала.</i>"
+        "Ссылка постоянная, её можно скопировать — поэтому место отметки сверяется с точкой филиала: "
+        f"дальше {geo.REFUSE_RADIUS_M} м или без геопозиции приход не записывается.</i>"
         f"{warnings}",
         parse_mode="HTML"
     )
