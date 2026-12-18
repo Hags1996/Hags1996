@@ -1235,6 +1235,14 @@ async def qr_checkin(message: telebot.types.Message, user, payload: str, data: d
         if not isinstance(acc, (int, float)) or isinstance(acc, bool) or not (0 <= acc <= 1_000_000_000):
             acc = None
         place = geo.assess(point['lat'], point['lon'], float(lat), float(lon), acc)
+        # дальше 190 м — отказ; от «на месте» до 190 м приход пишется «под вопросом»
+        if place[0] > geo.POINT_RADIUS_M + geo.MAX_ACCURACY_M:
+            await bot.send_message(
+                message.chat.id,
+                "⚠️ Прошу прощения, ваша отметка слишком далеко, приход не записан, "
+                "<b>обратитесь к администратору</b>",
+                parse_mode="HTML")
+            return
     await record_checkin(message, user, branch, branch_code, ts, place)
 
 

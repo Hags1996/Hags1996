@@ -52,13 +52,13 @@ def test_distance_haversine():
 
 
 @pytest.mark.parametrize("dist, acc, ok", [
-    (50, None, True), (50.4, 0, False), (51, None, False),     # на месте: ≤ 50 м
-    (80, 40, True), (91, 40, False),                           # погрешность добавляется к 50 м
-    (150, 100, True), (150, 5000, True), (151, 5000, False),   # но не больше 100 м
-    (40, -10, True), (60, -10, False),                         # отрицательная — как ноль
+    (90, None, True), (90.4, 0, False), (91, None, False),     # на месте: ≤ 90 м
+    (110, 30, True), (121, 30, False),                         # погрешность добавляется к 90 м
+    (190, 100, True), (190, 5000, True), (191, 5000, False),   # но не больше 100 м
+    (80, -10, True), (100, -10, False),                        # отрицательная — как ноль
 ])
 def test_is_on_place(dist, acc, ok):
-    assert geo.POINT_RADIUS_M == 50 and geo.MAX_ACCURACY_M == 100
+    assert geo.POINT_RADIUS_M == 90 and geo.MAX_ACCURACY_M == 100
     assert geo.is_on_place(dist, acc) is ok
 
 
@@ -66,8 +66,8 @@ def test_is_on_place(dist, acc, ok):
     (30, 10, (30, 10, geo.GEO_OK)),
     (230, 12, (230, 12, geo.GEO_FAR)),
     (80, 40, (80, 40, geo.GEO_OK)),            # погрешность
-    (140, 3000, (140, 3000, geo.GEO_OK)),      # кэп: 140 ≤ 50 + 100
-    (160, 3000, (160, 3000, geo.GEO_FAR)),     # кэп: 160 > 50 + 100
+    (180, 3000, (180, 3000, geo.GEO_OK)),      # кэп: 180 ≤ 90 + 100
+    (200, 3000, (200, 3000, geo.GEO_FAR)),     # кэп: 200 > 90 + 100
     (20, None, (20, None, geo.GEO_OK)),        # погрешность не прислали
 ])
 def test_assess(meters, acc, expected):

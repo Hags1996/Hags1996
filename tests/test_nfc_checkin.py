@@ -244,14 +244,14 @@ def test_confirm_records_attendance_and_restores_menu(nfc_bot):
     assert (row["branch"], row["ts"], row["geo_note"]) == ("Branch A", at(9, 2), geo.GEO_OK)
 
 
-def test_far_location_is_recorded_as_questionable(nfc_bot):
+def test_far_location_is_refused_and_not_recorded(nfc_bot):
     run(db.set_branch_point("Branch A", P_LAT, P_LON, at(8, 0)))
     agree(WORKER)
     replies = confirm(nfc_bot, WORKER, sticker(), lat=FAR_LAT)
-    assert "⚠️ 📍 под вопросом: ~230 м от точки" in nfc_bot.texts_to(replies, WORKER)[0]
-    assert "под вопросом: ~230 м от точки" in nfc_bot.texts_to(replies, BOSS)[0]
-    row = marks(WORKER)[0]
-    assert (row["geo_m"], row["geo_note"]) == (230, geo.GEO_FAR)
+    text = nfc_bot.texts_to(replies, WORKER)[0]
+    assert "приход не записан" in text and "обратитесь к администратору" in text
+    assert nfc_bot.texts_to(replies, BOSS) == []
+    assert marks(WORKER) == []
 
 
 def test_sticker_has_no_time_window(nfc_bot):
@@ -287,7 +287,7 @@ def test_consent_then_device_binding(nfc_bot):
 def test_raw_values_and_names_are_not_stored_or_logged(nfc_bot, caplog):
     run(db.set_branch_point("Branch A", P_LAT, P_LON, at(8, 0)))
     agree(WORKER)
-    lat, lon = 10.5012345, 20.2498765                                 # узнаваемые цифры
+    lat, lon = 10.5001234, 20.2500987                                 # узнаваемые цифры
     with caplog.at_level(logging.DEBUG):
         nfc_bot.send(BOSS, "/nfc")
         start(nfc_bot, WORKER, sticker())
@@ -297,7 +297,7 @@ def test_raw_values_and_names_are_not_stored_or_logged(nfc_bot, caplog):
     bot_logs = " ".join(r.getMessage() for r in caplog.records if r.name == "bot")
     with sqlite3.connect(db.DB_FILE) as con:
         dump = "\n".join(con.iterdump())
-    for raw in (DEV, "10.5012345", "20.2498765"):
+    for raw in (DEV, "10.5001234", "20.2500987"):
         assert raw not in dump and raw not in logs and raw not in json.dumps(replies)
     assert B.uid_tag(WORKER) in bot_logs and B.uid_tag(BOSS) in bot_logs
     for private in (str(WORKER), str(BOSS), str(WORKER_B), "Test Worker", "Test Boss"):

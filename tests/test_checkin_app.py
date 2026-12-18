@@ -62,7 +62,6 @@ def consent(tg):
 
 @pytest.mark.parametrize('point,lat,lon,note', [
     (True, 10.5, 20.25, geo.GEO_OK),
-    (True, 10.5020684, 20.25, geo.GEO_FAR),
     (False, 10.5, 20.25, geo.GEO_NO_POINT),
     (True, None, None, geo.GEO_MISSING),
     (True, 91, 0, geo.GEO_MISSING),
@@ -81,11 +80,24 @@ def test_place(app, point, lat, lon, note):
     text = app.texts_to(replies, WORKER)[0]
     manager = app.texts_to(replies, 222)[0]
     assert '📍' in text and '📍' in manager
-    if note == geo.GEO_FAR:
-        assert row['geo_m'] == 230
-        assert 'под вопросом: ~230 м от точки' in text
     if note != geo.GEO_OK:
         assert '⚠️ 📍' in manager
+
+
+def test_far_place_is_refused(app):
+    run(db.set_branch_point('Точка 1', 10.5, 20.25, at(8, 0)))
+    consent(app)
+    replies = send(app, lat=10.5020684, lon=20.25)
+    assert 'приход не записан' in app.texts_to(replies, WORKER)[0]
+    assert run(db.get_attendance(WORKER, TODAY)) == []
+
+
+def test_between_radius_and_190_is_questionable(app):
+    run(db.set_branch_point('Точка 1', 10.5, 20.25, at(8, 0)))
+    consent(app)
+    send(app, lat=10.5013490, lon=20.25)          # ~150 м к северу
+    row = run(db.get_attendance(WORKER, TODAY))[0]
+    assert (row['geo_m'], row['geo_note']) == (150, geo.GEO_FAR)
 
 
 def test_raw_values_absent_from_dump_logs_and_messages(app, caplog):
@@ -173,7 +185,7 @@ def test_missing_geo_cannot_be_overwritten(app):
 def test_invalid_accuracy_does_not_break_checkin(app, acc):
     run(db.set_branch_point('Точка 1', 10.5, 20.25, at(8, 0)))
     consent(app)
-    send(app, acc=acc)
+    send(app, acc=acc, lat=10.5, lon=20.25)
     row = run(db.get_attendance(WORKER, TODAY))[0]
     assert row['geo_acc'] is None
 
