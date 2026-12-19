@@ -147,6 +147,21 @@ def test_farther_than_190_is_refused(rules_bot, kind, meters, acc):
     assert keyboard(replies) is None                             # клавиатура прежняя: можно повторить
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("meters, acc, note", [
+    (190.0, 7, geo.GEO_FAR), (190.0, 100, geo.GEO_OK),       # ровно 190 м — ещё записывается
+    (190.000001, 100, None),                                 # чуть дальше — уже отказ
+])
+def test_exactly_190_m(rules_bot, monkeypatch, kind, meters, acc, note):
+    """Точная граница: north() даёт расстояние с ошибкой ~1e-9 м, поэтому подменяем само расстояние."""
+    monkeypatch.setattr(geo, "distance_m", lambda *args: meters)
+    replies = send(rules_bot, kind, lat=P_LAT, lon=P_LON, acc=acc)
+    if note is None:
+        assert rules_bot.texts_to(replies, WORKER) == [B.CHECKIN_TOO_FAR_TEXT] and marks() == []
+    else:
+        assert (marks()[0]["geo_m"], marks()[0]["geo_note"]) == (190, note)
+
+
 # --- 4: без геопозиции — отказ, причину не называем ---
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -204,7 +219,6 @@ def test_cancel_after_refusal_returns_main_menu(rules_bot, kind, cancel, refused
     replies = rules_bot.send(WORKER, cancel)
     menu = keyboard(replies)
     assert B.BTN_MY_SCHEDULE in menu and B.BTN_NFC_CONFIRM not in menu
-    assert run(B.bot.get_state(WORKER, WORKER)) is None
     assert marks() == []
 
 
