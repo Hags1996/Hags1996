@@ -36,6 +36,7 @@ from telebot.types import (
 
 import db
 import geo
+import nfc
 import point_screen
 import qr
 import shifts
@@ -697,6 +698,7 @@ async def cmd_help(message: telebot.types.Message):
     if role in SETPOINT_ROLES:
         text += (
             "• /setpoint — точка филиала (геопозиция), с ней сверяется место сотрудника при отметке прихода\n"
+            "• /nfc — ссылка для NFC-метки на точке: сотрудник прикладывает телефон и отмечает приход\n"
             "• /screen — экран точки (меняющийся QR на рабочем телефоне филиала)\n"
             "• 📱 Сбросить привязку телефона — в карточке сотрудника\n"
         )
@@ -824,7 +826,8 @@ async def cmd_start(message: telebot.types.Message):
     if payload.startswith(app_login.START_PREFIX):
         await handle_app_login_start(message, payload[len(app_login.START_PREFIX):])
         return
-    is_checkin = payload.startswith(qr.START_PREFIX)
+    is_nfc = payload.startswith(nfc.START_PREFIX)
+    is_checkin = payload.startswith(qr.START_PREFIX) or is_nfc
     user = await db.get_user(message.from_user.id)
     if payload.startswith("inv_") and not user:
         token = payload[4:]
@@ -840,12 +843,15 @@ async def cmd_start(message: telebot.types.Message):
         return
     if not user and await point_screen.handle_screen_start(message):
         return
+    if is_nfc and user and user['status'] == USER_ACTIVE:
+        await nfc_start(message, user, payload)
+        return
     if is_checkin and user and user['status'] == USER_ACTIVE:
         await bot.send_message(message.chat.id, QR_SCAN_AGAIN_TEXT,
                                reply_markup=get_main_keyboard(user["role"]))
         return
-    # QR отсканировал тот, у кого ещё нет доступа: обычный /start, без отметки
-    scan_again = f"\n\n{QR_SCAN_AGAIN_TEXT}" if is_checkin else ""
+    # QR или NFC-метку открыл тот, у кого ещё нет доступа: обычный /start, без отметки
+    scan_again = f"\n\n{NFC_TAP_AGAIN_TEXT if is_nfc else QR_SCAN_AGAIN_TEXT}" if is_checkin else ""
     if user and user['status'] == USER_PENDING:
         await bot.send_message(
             message.chat.id,
@@ -1087,12 +1093,24 @@ QR_NOT_SET_TEXT = "⚠️ Отметка не настроена. Сообщит
 QR_BAD_CODE_TEXT = "❗️ Код не распознан. Отсканируйте QR на точке ещё раз."
 QR_EXPIRED_TEXT = "⏰ Код устарел, отсканируйте QR ещё раз."
 QR_SCAN_AGAIN_TEXT = "📷 Отмечаться — кнопкой «Отметиться» в боте"
+# NFC-метка (nfc.py): постоянная ссылка на метке → кнопка мини-приложения → тот же путь, что у QR
+BTN_NFC_CONFIRM = "✅ Подтвердить приход"
+NFC_BAD_CODE_TEXT = "❗️ Метка не распознана, приход не отмечен. Сообщите руководителю."
+NFC_TAP_AGAIN_TEXT = "🏷 Когда доступ подтвердят, приложите телефон к метке ещё раз."
+NFC_NO_RIGHTS_TEXT = "⛔️ Ссылку для NFC-метки получает Управляющий своего филиала или Администратор."
 CONSENT_VERSION = "2026-12-01"
 CONSENT_TEXT = (BASE_DIR / "docs/soglasie-otmetka.md").read_text(encoding="utf-8")
 DEVICE_REFUSED_TEXT = (
     "❌ Отмечаться можно только с телефона, привязанного к вашему аккаунту. "
     "Сменить телефон — через Управляющего"
 )
+# Отказы по месту (урок 18.12), приход не записывается. Без геопозиции причину сотруднику
+# не называем, чтобы не подсказывать подмену геопозиции (решение ученика).
+CHECKIN_TOO_FAR_TEXT = (
+    "⚠️ Прошу прощения, ваша отметка слишком далеко, приход не записан, "
+    "<b>обратитесь к администратору</b>"
+)
+CHECKIN_NO_GEO_TEXT = "⚠️ Прошу прощения, приход не записан, <b>обратитесь к администратору</b>"
 
 # Точка филиала для проверки геопозиции из мини-приложения
 GEO_BAD_TEXT = "❗️ Не получилось прочитать геопозицию. Отправьте её ещё раз."
@@ -1113,39 +1131,91 @@ async def get_bot_username() -> str:
     return _bot_username
 
 
-async def qr_checkin(message: telebot.types.Message, user, payload: str, data: dict):
-    """Отметка прихода активного сотрудника по параметру chk_<филиал>_<код>."""
+async def resolve_branch(branch_code: str) -> str | None:
+    """Филиал по коду из QR или NFC-метки: BRANCH_CODES или активный филиал из базы."""
+    branch = {c: b for b, c in BRANCH_CODES.items()}.get(branch_code)
+    if branch is None:
+        dyn = await db.get_branch_by_code(branch_code)
+        if dyn and dyn['is_active']:
+            branch = dyn['name']
+    return branch
+
+
+async def check_checkin_code(message: telebot.types.Message, user, payload: str) -> tuple[str, str] | None:
+    """Код QR (chk_…, живёт 15–30 с) или NFC-метки (nfc_…, постоянный) → (филиал, код филиала).
+    None — код не принят, сотруднику уже ответили."""
     user_id = message.from_user.id
     if not QR_SECRET_KEY:
         logger.warning("qr: QR_SECRET_KEY не задан, отметка %s не записана", uid_tag(user_id))
         await bot.send_message(message.chat.id, QR_NOT_SET_TEXT)
-        return
-    parsed = qr.parse_payload(payload)
-    branch_by_code = {c: b for b, c in BRANCH_CODES.items()}
-    branch = branch_by_code.get(parsed[0]) if parsed else None
-    if branch is None and parsed:
-        dyn = await db.get_branch_by_code(parsed[0])
-        if dyn and dyn['is_active']:
-            branch = dyn['name']
+        return None
+    is_nfc = payload.startswith(nfc.START_PREFIX)
+    kind = "nfc" if is_nfc else "qr"
+    parsed = nfc.parse_payload(payload) if is_nfc else qr.parse_payload(payload)
+    branch = await resolve_branch(parsed[0]) if parsed else None
     if branch is None:
-        logger.info("qr: код не распознан от %s", uid_tag(user_id))
-        await bot.send_message(message.chat.id, QR_BAD_CODE_TEXT)
-        return
+        logger.info("%s: код не распознан от %s", kind, uid_tag(user_id))
+        await bot.send_message(message.chat.id, NFC_BAD_CODE_TEXT if is_nfc else QR_BAD_CODE_TEXT)
+        return None
     branch_code, code = parsed
-    ts = message.date
-    if not qr.verify(QR_SECRET_KEY, branch_code, code, ts):
-        logger.info("qr: устаревший код от %s, филиал %s", uid_tag(user_id), branch_code)
-        await bot.send_message(message.chat.id, QR_EXPIRED_TEXT)
-        return
+    if is_nfc:
+        valid = nfc.verify(QR_SECRET_KEY, branch_code, code)   # метка постоянная: без окна времени
+    else:
+        valid = qr.verify(QR_SECRET_KEY, branch_code, code, message.date)
+    if not valid:
+        logger.info("%s: неверный или устаревший код от %s, филиал %s", kind, uid_tag(user_id), branch_code)
+        await bot.send_message(message.chat.id, NFC_BAD_CODE_TEXT if is_nfc else QR_EXPIRED_TEXT)
+        return None
     if branch != user['branch']:
-        logger.info("qr: %s сканировал QR чужого филиала %s", uid_tag(user_id), branch_code)
+        logger.info("%s: %s отмечался кодом чужого филиала %s", kind, uid_tag(user_id), branch_code)
+        what = "NFC-метка" if is_nfc else "QR-код"
         await bot.send_message(
             message.chat.id,
-            f"⛔️ Это QR-код филиала «{esc(branch)}», а вы работаете в филиале «{esc(user['branch'])}». "
+            f"⛔️ Это {what} филиала «{esc(branch)}», а вы работаете в филиале «{esc(user['branch'])}». "
             "Приход не отмечен.",
             parse_mode="HTML"
         )
+        return None
+    return branch, branch_code
+
+
+async def nfc_start(message: telebot.types.Message, user, payload: str):
+    """Активный сотрудник приложил телефон к NFC-метке (бот получил /start nfc_…).
+    Проверяем метку и даём кнопку мини-приложения: геопозицию и метку телефона бот получает только оттуда."""
+    if message.chat.id != message.from_user.id:
+        await bot.send_message(message.chat.id, NO_RIGHTS_TEXT)
         return
+    checked = await check_checkin_code(message, user, payload)
+    if checked is None:
+        return
+    if not WEBAPP_URL:
+        logger.warning("nfc: WEBAPP_URL не задан, отметка %s невозможна", uid_tag(message.from_user.id))
+        await bot.send_message(message.chat.id, QR_NOT_SET_TEXT)
+        return
+    branch, _ = checked
+    # В адресе — только код филиала и подпись метки: без имён, ролей и ID
+    url = urljoin(WEBAPP_URL, "checkin.html") + "?" + urlencode({"mode": "nfc", "code": payload})
+    markup = ReplyKeyboardMarkup(resize_keyboard=True)
+    markup.add(KeyboardButton(BTN_NFC_CONFIRM, web_app=WebAppInfo(url)))
+    markup.add(KeyboardButton("❌ Отмена"))
+    await bot.send_message(
+        message.chat.id,
+        f"🏷 Метка филиала «{esc(branch)}».\n"
+        f"Нажмите «{BTN_NFC_CONFIRM}» внизу экрана — бот проверит место и телефон и отметит приход.",
+        parse_mode="HTML",
+        reply_markup=markup
+    )
+
+
+async def qr_checkin(message: telebot.types.Message, user, payload: str, data: dict):
+    """Отметка прихода активного сотрудника по коду QR (chk_…) или NFC-метки (nfc_…):
+    проверка кода, затем общий путь — согласие, телефон, место, запись."""
+    checked = await check_checkin_code(message, user, payload)
+    if checked is None:
+        return
+    branch, branch_code = checked
+    user_id = message.from_user.id
+    ts = message.date
 
     if not await db.has_consent(user_id, CONSENT_VERSION):
         markup = InlineKeyboardMarkup()
@@ -1166,12 +1236,22 @@ async def qr_checkin(message: telebot.types.Message, user, payload: str, data: d
         place = (None, None, geo.GEO_NO_POINT)
     elif (type(lat) not in (int, float) or type(lon) not in (int, float)
           or not (-90 <= lat <= 90 and -180 <= lon <= 180)):
-        place = (None, None, geo.GEO_MISSING)
+        # нет геопозиции (или она негодная) — отказ, ничего не записываем
+        logger.info("checkin: отказ, нет геопозиции, %s, филиал %s", uid_tag(user_id), branch_code)
+        await bot.send_message(message.chat.id, CHECKIN_NO_GEO_TEXT, parse_mode="HTML")
+        return
     else:
         # Невалидная погрешность не расширяет допустимое расстояние.
         if not isinstance(acc, (int, float)) or isinstance(acc, bool) or not (0 <= acc <= 1_000_000_000):
             acc = None
         place = geo.assess(point['lat'], point['lon'], float(lat), float(lon), acc)
+        # дальше 190 м — отказ; от «на месте» до 190 м приход пишется «под вопросом».
+        # Сравниваем точное расстояние, а не округлённое: 190,3 м — уже дальше 190 м.
+        if geo.distance_m(point['lat'], point['lon'], float(lat), float(lon)) > geo.REFUSE_RADIUS_M:
+            logger.info("checkin: отказ, дальше %s м, %s, филиал %s",
+                        geo.REFUSE_RADIUS_M, uid_tag(user_id), branch_code)
+            await bot.send_message(message.chat.id, CHECKIN_TOO_FAR_TEXT, parse_mode="HTML")
+            return
     await record_checkin(message, user, branch, branch_code, ts, place)
 
 
@@ -1183,8 +1263,11 @@ async def record_checkin(message, user, branch, branch_code, ts, place):
     rows = await db.get_user_schedule(user_id, date_str, date_str)
     note = checkin_note(rows[0]['shift_time'] if rows else None, arrived)
     earlier = await db.add_attendance(user_id, branch, ts, date_str, note)
+    # Возвращаем главное меню: после NFC-метки внизу была кнопка «✅ Подтвердить приход»
+    menu = get_main_keyboard(user['role'], await calendar_url_for(user_id))
     if earlier is not None:
-        await bot.send_message(message.chat.id, f"ℹ️ Вы уже отметились в {datetime.fromtimestamp(earlier):%H:%M}.")
+        await bot.send_message(message.chat.id, f"ℹ️ Вы уже отметились в {datetime.fromtimestamp(earlier):%H:%M}.",
+                               reply_markup=menu)
         return
 
     mark = (await db.get_attendance(user_id, date_str))[0]
@@ -1199,7 +1282,8 @@ async def record_checkin(message, user, branch, branch_code, ts, place):
     await bot.send_message(
         message.chat.id,
         f"✅ Пришёл: {arrived:%H:%M}, филиал «{esc(branch)}»{note_line}\n{place_line}",
-        parse_mode="HTML"
+        parse_mode="HTML",
+        reply_markup=menu
     )
     text = (
         f"🕘 <b>Отметка прихода</b>\n"
@@ -1223,14 +1307,15 @@ async def agree_checkin(call):
     await db.agree_consent(call.from_user.id, CONSENT_VERSION, int(time.time()))
     await bot.answer_callback_query(call.id, "Согласие сохранено")
     await _remove_buttons(call)
-    await bot.send_message(call.message.chat.id, "✅ Теперь отсканируйте QR ещё раз")
+    await bot.send_message(call.message.chat.id, "✅ Теперь отсканируйте QR ещё раз "
+                           f"(по NFC-метке — снова нажмите «{BTN_NFC_CONFIRM}»)")
 
 
 def checkin_payload(code):
-    """Принимаем параметр chk_… или полную Telegram-ссылку из неизменённого QR."""
+    """Принимаем параметр chk_… (QR), nfc_… (NFC-метка) или полную Telegram-ссылку из неизменённого QR."""
     if not isinstance(code, str) or len(code) > 1024:
         return ""
-    if qr.parse_payload(code):
+    if qr.parse_payload(code) or nfc.parse_payload(code):
         return code
     try:
         url = urlsplit(code)
@@ -1287,8 +1372,9 @@ async def start_setpoint(chat_id: int, user_id: int, branch: str):
         f"📍 <b>Точка филиала «{esc(branch)}»</b>\n"
         "Пришлите геопозицию точки: стоя у входа — 📎 → Геопозиция → «Отправить свою геопозицию», "
         "или выберите место на карте.\n"
-        f"При отметке по QR сотрудник «на месте», если он не дальше {geo.POINT_RADIUS_M} м от точки "
-        f"(плюс погрешность телефона, не больше {geo.MAX_ACCURACY_M} м).\n"
+        f"При отметке по QR и NFC сотрудник «на месте», если он не дальше {geo.POINT_RADIUS_M} м от точки "
+        f"(плюс погрешность телефона, не больше {geo.MAX_ACCURACY_M} м); дальше, до {geo.REFUSE_RADIUS_M} м, — "
+        f"«под вопросом». Дальше {geo.REFUSE_RADIUS_M} м или без геопозиции приход не записывается.\n"
         f"{now_line}\n\n<i>Для отмены введите /cancel</i>",
         parse_mode="HTML"
     )
@@ -1328,6 +1414,79 @@ async def process_setpoint_location(message: telebot.types.Message):
 @bot.message_handler(state=SetPointState.point)
 async def process_setpoint_text(message: telebot.types.Message):
     await bot.send_message(message.chat.id, SETPOINT_WAIT_TEXT, parse_mode="HTML")
+
+
+# ---------------------------------------------------------------------
+# Ссылка для NFC-метки (/nfc): права как у /setpoint — Управляющий своего филиала, Администратор любого
+# ---------------------------------------------------------------------
+@bot.message_handler(commands=['nfc'])
+async def cmd_nfc(message: telebot.types.Message):
+    user = await get_user_with_role(message.from_user.id, SETPOINT_ROLES)
+    if not user:
+        await bot.send_message(message.chat.id, NFC_NO_RIGHTS_TEXT)
+        return
+    if not QR_SECRET_KEY:
+        await bot.send_message(message.chat.id, point_screen.QR_NOT_CONFIGURED_TEXT)
+        return
+    if user['role'] == ROLE_SUPERADMIN:
+        markup = InlineKeyboardMarkup()
+        for b in BRANCHES:
+            markup.add(InlineKeyboardButton(text=f"🏢 {b}", callback_data=f"nfc:{b}"))
+        markup.add(InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_action"))
+        await bot.send_message(message.chat.id, "🏷 Выберите филиал для NFC-метки:", reply_markup=markup)
+        return
+    await send_nfc_link(message.chat.id, message.from_user.id, user['branch'])
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith('nfc:'))
+async def process_nfc_branch(call: telebot.types.CallbackQuery):
+    parsed = parse_callback(call.data, r"nfc:(.+)")
+    if not parsed or parsed[0] not in BRANCHES:
+        await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
+        return
+    user = await get_user_with_role(call.from_user.id, SETPOINT_ROLES)
+    if not user or not can_manage_branch(user, parsed[0]):
+        await bot.answer_callback_query(call.id, NO_RIGHTS_TEXT, show_alert=True)
+        return
+    await bot.answer_callback_query(call.id)
+    await _remove_buttons(call)
+    await send_nfc_link(call.message.chat.id, call.from_user.id, parsed[0])
+
+
+async def send_nfc_link(chat_id: int, user_id: int, branch: str):
+    """Постоянная ссылка для NFC-метки филиала и как её записать."""
+    if not QR_SECRET_KEY:
+        await bot.send_message(chat_id, point_screen.QR_NOT_CONFIGURED_TEXT)
+        return
+    branch_code = BRANCH_CODES.get(branch)
+    if branch_code is None:
+        dyn = await db.get_branch_by_name(branch)
+        if dyn and dyn['is_active']:
+            branch_code = dyn['code']
+    payload = nfc.make_payload(QR_SECRET_KEY, branch_code) if branch_code else ""
+    if not nfc.parse_payload(payload):
+        await bot.send_message(chat_id, f"⚠️ Для филиала «{esc(branch)}» не задан код метки.", parse_mode="HTML")
+        return
+    link = qr.make_link(await get_bot_username(), payload)
+    logger.info("nfc: %s получил ссылку метки филиала %s", uid_tag(user_id), branch_code)
+    warnings = ""
+    if await db.get_branch_point(branch) is None:
+        warnings += "\n⚠️ Точка филиала не задана — задайте её /setpoint, иначе место отметки не проверяется."
+    if not WEBAPP_URL:
+        warnings += "\n⚠️ Мини-приложение не настроено (WEBAPP_URL в .env) — по метке пока не отметиться."
+    await bot.send_message(
+        chat_id,
+        f"🏷 <b>NFC-метка филиала «{esc(branch)}»</b>\n"
+        f"Ссылка для метки (нажмите, чтобы скопировать):\n<code>{esc(link)}</code>\n\n"
+        "1. Установите на телефон приложение «NFC Tools».\n"
+        "2. «Записать» → «Добавить запись» → «Ссылка/URL» → вставьте ссылку → «Записать».\n"
+        "3. Приложите метку к телефону — ссылка запишется. Наклейте метку у входа.\n\n"
+        f"<i>Сотрудник прикладывает телефон к метке и нажимает в боте «{BTN_NFC_CONFIRM}». "
+        "Ссылка постоянная, её можно скопировать — поэтому место отметки сверяется с точкой филиала: "
+        f"дальше {geo.REFUSE_RADIUS_M} м или без геопозиции приход не записывается.</i>"
+        f"{warnings}",
+        parse_mode="HTML"
+    )
 
 
 # =====================================================================
