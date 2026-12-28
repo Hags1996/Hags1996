@@ -6,7 +6,6 @@ import time
 import db
 import shifts
 from core import NotFoundError, PermissionDeniedError, ValidationDomainError
-from core.hr import compute_shift_duration_minutes
 from core.permissions import (
     Permission,
     can_access_branch,

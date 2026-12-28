@@ -25,7 +25,6 @@ from api.schemas import (
     TokenPairResponse,
     UserDto,
 )
-from core import InviteInvalidError, ValidationDomainError
 from core import app_login
 from core.onboarding import redeem_invite_token
 

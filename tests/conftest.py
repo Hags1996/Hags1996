@@ -30,7 +30,6 @@ import db  # noqa: E402
 import shifts  # noqa: E402
 
 B.bot.add_custom_filter(asyncio_filters.StateFilter(B.bot))
-B.bot.add_custom_filter(asyncio_filters.IsDigitFilter())
 
 ADMIN_ID = 111
 # «Сегодня» во всех тестах: «25.10» → 2026-10-25 независимо от дня запуска

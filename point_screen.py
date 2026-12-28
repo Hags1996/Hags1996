@@ -70,7 +70,6 @@ DISPLAY_STOPPED_TEXT = f"⏹ Показ остановлен, нажмите «{
 SCREEN_ONLY_TEXT = f"📺 Это экран точки. Используйте кнопки «{BTN_SHOW_QR}» и «{BTN_STOP_QR}»."
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{16,60}")
-_BRANCH_CODE_RE = re.compile(r"[a-z0-9]{1,20}")
 
 
 @dataclass
