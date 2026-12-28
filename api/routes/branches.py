@@ -31,7 +31,14 @@ async def create_branch_endpoint(body: BranchCreateRequest, user=Depends(get_cur
     existing = await db.get_branch_by_name(body.name)
     if existing:
         raise ConflictError("Филиал с таким названием уже существует.")
-    bid = await db.create_branch(body.name, address=body.address, created_at=int(time.time()))
+    if body.branch_code and await db.get_branch_by_branch_code(body.branch_code):
+        raise ConflictError("Филиал с таким 6-символьным кодом уже существует.")
+    bid = await db.create_branch(
+        body.name,
+        address=body.address,
+        created_at=int(time.time()),
+        branch_code=body.branch_code,
+    )
     return dict(await db.get_branch(bid))
 
 

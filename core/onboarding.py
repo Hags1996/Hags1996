@@ -157,14 +157,19 @@ async def redeem_invite_token(
 
             branch_id = invite["branch_id"]
             branch_name = db.NO_BRANCH
+            branch_code = db.NO_BRANCH_CODE
 
             if branch_id is not None:
-                async with conn.execute("SELECT id, name, is_active FROM branches WHERE id = ?", (branch_id,)) as bcur:
+                async with conn.execute(
+                    "SELECT id, name, branch_code, is_active FROM branches WHERE id = ?",
+                    (branch_id,),
+                ) as bcur:
                     brow = await bcur.fetchone()
                 if not brow or not brow["is_active"]:
                     await conn.rollback()
                     raise InviteInvalidError("Филиал приглашения неактивен.")
                 branch_name = brow["name"]
+                branch_code = brow["branch_code"] or db.NO_BRANCH_CODE
             elif invite["target_role"] == db.ROLE_BRANCH_ADMIN and new_branch_name:
                 bname = new_branch_name.strip()
                 if not bname or len(bname) > 64:
@@ -175,22 +180,29 @@ async def redeem_invite_token(
                 if existing_b:
                     await conn.rollback()
                     raise ConflictError("Филиал с таким названием уже существует.")
-                async with conn.execute("SELECT code FROM branches") as ccur:
-                    codes = {r[0] for r in await ccur.fetchall()}
+                async with conn.execute("SELECT code, branch_code FROM branches") as ccur:
+                    b_rows = await ccur.fetchall()
+                codes = {r[0] for r in b_rows}
+                bcodes = {r[1] for r in b_rows if r[1]}
                 bcode = db._slugify_branch(bname, codes)
+                branch_code = db.generate_branch_code(bname, bcodes)
                 b_insert = await conn.execute(
-                    "INSERT INTO branches (code, name, address, info_json, is_active, created_at) "
-                    "VALUES (?, ?, ?, '{}', 1, ?)",
-                    (bcode, bname, new_branch_address.strip(), now),
+                    "INSERT INTO branches (code, branch_code, name, address, info_json, is_active, created_at) "
+                    "VALUES (?, ?, ?, ?, '{}', 1, ?)",
+                    (bcode, branch_code, bname, new_branch_address.strip(), now),
                 )
                 branch_id = b_insert.lastrowid
                 created_branch_id = branch_id
                 branch_name = bname
 
+            async with conn.execute("SELECT employee_code FROM users WHERE employee_code != ''") as ecur:
+                existing_emp_codes = {r[0] for r in await ecur.fetchall()}
+            emp_code = db.generate_employee_code(now, clean_name, branch_code, clean_pos, existing_emp_codes)
+
             await conn.execute(
                 "INSERT INTO users "
-                "(telegram_id, full_name, branch, position, role, status, branch_id, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "(telegram_id, full_name, branch, position, role, status, branch_id, created_at, employee_code) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     user_id,
                     clean_name,
@@ -200,6 +212,7 @@ async def redeem_invite_token(
                     db.USER_ACTIVE,
                     branch_id,
                     now,
+                    emp_code,
                 ),
             )
             await conn.commit()

@@ -46,12 +46,17 @@ def _check_hex64(v: str) -> str:
     return v
 
 
+def _check_branch_code(v: str) -> str:
+    return db.normalize_branch_code(v)
+
+
 SafeShortStr = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_check_safe_text)]
 SafeMediumStr = Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_check_safe_text)]
 SafeLongStr = Annotated[str, Field(min_length=1, max_length=4000), AfterValidator(_check_safe_text)]
 IsoDateStr = Annotated[str, AfterValidator(_check_iso_date)]
 MonthStr = Annotated[str, AfterValidator(_check_month)]
 Hex64Str = Annotated[str, AfterValidator(_check_hex64)]
+BranchCodeStr = Annotated[str, AfterValidator(_check_branch_code)]
 
 
 class StrictModel(BaseModel):
@@ -116,6 +121,7 @@ class UserDto(BaseModel):
     position: str
     role: str
     status: str
+    employee_code: str = ""
 
 
 class TokenPairResponse(BaseModel):
@@ -130,6 +136,7 @@ class TokenPairResponse(BaseModel):
 class BranchCreateRequest(StrictModel):
     name: SafeShortStr
     address: str = Field(default="", max_length=160)
+    branch_code: BranchCodeStr | None = None
 
 
 class BranchUpdateRequest(StrictModel):
