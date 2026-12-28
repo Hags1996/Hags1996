@@ -55,7 +55,7 @@ from db import (
     USER_ACTIVE,
     USER_INACTIVE,
 )
-from core import DomainError, app_login
+from core import DomainError, app_login, branches as core_branches
 from core.onboarding import create_invite_link, redeem_invite_token
 from core.permissions import Permission, can_change_user_status, has_permission
 from core.schedules import checkin_note, get_live_status
@@ -168,9 +168,23 @@ STATUS_NAMES = {
     USER_INACTIVE: "🚫 Неактивен",
 }
 
+# Запасные (fallback) списки филиалов: основной источник — таблица branches в БД (см. core/branches.py)
 BRANCHES = ["Гагарина", "Абая"]
-# Коды филиалов для QR-ссылки (латиница, a-z0-9): параметр /start не принимает кириллицу
+_DEFAULT_BRANCHES = tuple(BRANCHES)
+# Коды филиалов для QR/NFC-ссылки (латиница, a-z0-9): параметр /start не принимает кириллицу
 BRANCH_CODES = {"Гагарина": "gagarina", "Абая": "abaya"}
+
+
+async def _active_branches() -> list[str]:
+    return await core_branches.get_branch_names(BRANCHES, _DEFAULT_BRANCHES)
+
+
+async def _is_known_branch(branch: str) -> bool:
+    return await core_branches.is_known_branch(branch, BRANCHES, _DEFAULT_BRANCHES)
+
+
+async def _branch_code(branch: str) -> str | None:
+    return await core_branches.resolve_branch_code_by_name(branch, BRANCH_CODES)
 
 SCHEDULE_DAYS = 14          # сколько дней расписания показывать
 MAX_MESSAGE_LEN = 4096      # лимит Telegram на длину сообщения
@@ -472,17 +486,17 @@ def get_main_keyboard(role: str, calendar_url: str | None = None) -> ReplyKeyboa
 
     return markup
 
-def get_branches_keyboard() -> InlineKeyboardMarkup:
+def get_branches_keyboard(branches: list[str] | None = None) -> InlineKeyboardMarkup:
     markup = InlineKeyboardMarkup()
-    for b in BRANCHES:
+    for b in (BRANCHES if branches is None else branches):
         markup.add(InlineKeyboardButton(text=f"🏢 {b}", callback_data=f"select_branch:{b}"))
     markup.add(InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_action"))
     return markup
 
-def get_pick_branch_keyboard(action: str) -> InlineKeyboardMarkup:
+def get_pick_branch_keyboard(action: str, branches: list[str] | None = None) -> InlineKeyboardMarkup:
     """Выбор филиала Администратором перед действием action (sched / reqs / edit / staff)."""
     markup = InlineKeyboardMarkup()
-    for b in BRANCHES:
+    for b in (BRANCHES if branches is None else branches):
         markup.add(InlineKeyboardButton(text=f"🏢 {b}", callback_data=f"pick_branch:{action}:{b}"))
     if action == "staff":
         # Записи со старым или неизвестным филиалом (например, тестовым «Гугл») — перевести через карточку
@@ -954,14 +968,14 @@ async def process_full_name(message: telebot.types.Message):
     await bot.send_message(
         message.chat.id,
         "Выберите ваш филиал:",
-        reply_markup=get_branches_keyboard()
+        reply_markup=get_branches_keyboard(await _active_branches())
     )
     await bot.set_state(message.from_user.id, RegistrationState.branch, message.chat.id)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith('select_branch:'), state=RegistrationState.branch)
 async def process_branch(call: telebot.types.CallbackQuery):
     branch = call.data.split(':', 1)[1]
-    if branch not in BRANCHES:
+    if not await _is_known_branch(branch):
         await bot.answer_callback_query(call.id, "Такого филиала нет.", show_alert=True)
         return
     async with bot.retrieve_data(call.from_user.id, call.message.chat.id) as data:
@@ -1132,13 +1146,8 @@ async def get_bot_username() -> str:
 
 
 async def resolve_branch(branch_code: str) -> str | None:
-    """Филиал по коду из QR или NFC-метки: BRANCH_CODES или активный филиал из базы."""
-    branch = {c: b for b, c in BRANCH_CODES.items()}.get(branch_code)
-    if branch is None:
-        dyn = await db.get_branch_by_code(branch_code)
-        if dyn and dyn['is_active']:
-            branch = dyn['name']
-    return branch
+    """Филиал по коду из QR или NFC-метки: активный филиал из БД с откатом на BRANCH_CODES."""
+    return await core_branches.resolve_branch_name_by_code(branch_code, BRANCH_CODES)
 
 
 async def check_checkin_code(message: telebot.types.Message, user, payload: str) -> tuple[str, str] | None:
@@ -1337,7 +1346,7 @@ async def cmd_setpoint(message: telebot.types.Message):
         return
     if user['role'] == ROLE_SUPERADMIN:
         markup = InlineKeyboardMarkup()
-        for b in BRANCHES:
+        for b in await _active_branches():
             markup.add(InlineKeyboardButton(text=f"🏢 {b}", callback_data=f"setpoint:{b}"))
         markup.add(InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_action"))
         await bot.send_message(message.chat.id, "📍 Выберите филиал, чтобы задать его точку:", reply_markup=markup)
@@ -1348,7 +1357,7 @@ async def cmd_setpoint(message: telebot.types.Message):
 @bot.callback_query_handler(func=lambda c: c.data.startswith('setpoint:'))
 async def process_setpoint_branch(call: telebot.types.CallbackQuery):
     parsed = parse_callback(call.data, r"setpoint:(.+)")
-    if not parsed or parsed[0] not in BRANCHES:
+    if not parsed or not await _is_known_branch(parsed[0]):
         await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
         return
     user = await get_user_with_role(call.from_user.id, SETPOINT_ROLES)
@@ -1397,7 +1406,7 @@ async def process_setpoint_location(message: telebot.types.Message):
     await db.set_branch_point(branch, loc.latitude, loc.longitude, message.date)
     await bot.delete_state(message.from_user.id, message.chat.id)
     logger.info("setpoint: %s задал точку филиала %s", uid_tag(message.from_user.id),
-                BRANCH_CODES.get(branch, "?"))
+                await _branch_code(branch) or "?")
     acc = loc.horizontal_accuracy
     acc_line = (f"\n⚠️ Погрешность телефона ±{round(acc)} м — лучше задать точку ещё раз, стоя у входа."
                 if acc and acc > geo.POINT_RADIUS_M else "")
@@ -1430,7 +1439,7 @@ async def cmd_nfc(message: telebot.types.Message):
         return
     if user['role'] == ROLE_SUPERADMIN:
         markup = InlineKeyboardMarkup()
-        for b in BRANCHES:
+        for b in await _active_branches():
             markup.add(InlineKeyboardButton(text=f"🏢 {b}", callback_data=f"nfc:{b}"))
         markup.add(InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_action"))
         await bot.send_message(message.chat.id, "🏷 Выберите филиал для NFC-метки:", reply_markup=markup)
@@ -1441,7 +1450,7 @@ async def cmd_nfc(message: telebot.types.Message):
 @bot.callback_query_handler(func=lambda c: c.data.startswith('nfc:'))
 async def process_nfc_branch(call: telebot.types.CallbackQuery):
     parsed = parse_callback(call.data, r"nfc:(.+)")
-    if not parsed or parsed[0] not in BRANCHES:
+    if not parsed or not await _is_known_branch(parsed[0]):
         await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
         return
     user = await get_user_with_role(call.from_user.id, SETPOINT_ROLES)
@@ -1458,11 +1467,7 @@ async def send_nfc_link(chat_id: int, user_id: int, branch: str):
     if not QR_SECRET_KEY:
         await bot.send_message(chat_id, point_screen.QR_NOT_CONFIGURED_TEXT)
         return
-    branch_code = BRANCH_CODES.get(branch)
-    if branch_code is None:
-        dyn = await db.get_branch_by_name(branch)
-        if dyn and dyn['is_active']:
-            branch_code = dyn['code']
+    branch_code = await _branch_code(branch)
     payload = nfc.make_payload(QR_SECRET_KEY, branch_code) if branch_code else ""
     if not nfc.parse_payload(payload):
         await bot.send_message(chat_id, f"⚠️ Для филиала «{esc(branch)}» не задан код метки.", parse_mode="HTML")
@@ -1803,7 +1808,7 @@ async def run_branch_action(message: telebot.types.Message, action: str):
         await bot.send_message(
             message.chat.id,
             f"🏢 Выберите филиал, чтобы открыть {title}:",
-            reply_markup=get_pick_branch_keyboard(action)
+            reply_markup=get_pick_branch_keyboard(action, await _active_branches())
         )
         return
     await show(message.chat.id, user['branch'])
@@ -1833,7 +1838,7 @@ async def view_staff(message: telebot.types.Message):
 @bot.callback_query_handler(func=lambda c: c.data.startswith('pick_branch:'))
 async def process_pick_branch(call: telebot.types.CallbackQuery):
     parsed = parse_callback(call.data, r"pick_branch:(sched|reqs|edit|staff|attendance):(.+)")
-    if not parsed or parsed[1] not in BRANCHES:
+    if not parsed or not await _is_known_branch(parsed[1]):
         await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
         return
     action, branch = parsed
@@ -2054,7 +2059,7 @@ async def _notify(user_id: int, text: str, what: str, **kwargs):
 @bot.callback_query_handler(func=lambda c: c.data.startswith('staff_inactive:'))
 async def process_staff_inactive(call: telebot.types.CallbackQuery):
     parsed = parse_callback(call.data, r"staff_inactive:(.+)")
-    if not parsed or parsed[0] not in BRANCHES:
+    if not parsed or not await _is_known_branch(parsed[0]):
         await bot.answer_callback_query(call.id, BAD_CALLBACK_TEXT)
         return
     branch = parsed[0]
@@ -2073,12 +2078,13 @@ async def process_staff_inactive(call: telebot.types.CallbackQuery):
 
 @bot.callback_query_handler(func=lambda c: c.data == 'staff_other')
 async def process_staff_other(call: telebot.types.CallbackQuery):
-    """Администратор: пользователи с филиалом не из BRANCHES (старые записи, первый Администратор)."""
+    """Администратор: пользователи с филиалом не из списка активных (старые записи, первый Администратор)."""
     if not await get_user_with_role(call.from_user.id, (ROLE_SUPERADMIN,)):
         await bot.answer_callback_query(call.id, NO_RIGHTS_TEXT, show_alert=True)
         return
     await bot.answer_callback_query(call.id)
-    employees = [u for u in await db.get_all_users() if u['branch'] not in BRANCHES and u['status'] != USER_PENDING]
+    active_names = set(await _active_branches())
+    employees = [u for u in await db.get_all_users() if u['branch'] not in active_names and u['status'] != USER_PENDING]
     text = (
         "❓ <b>Филиал не из списка</b>\n"
         + ("Откройте карточку и переведите сотрудника в нужный филиал:" if employees else "<i>Таких сотрудников нет.</i>")
@@ -2172,7 +2178,7 @@ async def choose_employee_branch(call: telebot.types.CallbackQuery):
         return
     _, target, _ = access
     markup = InlineKeyboardMarkup()
-    for b in BRANCHES:
+    for b in await _active_branches():
         if b != target['branch']:
             markup.add(InlineKeyboardButton(f"🏢 {b}", callback_data=f"emp_to:{target['telegram_id']}:{b}"))
     markup.add(InlineKeyboardButton("❌ Отмена", callback_data="cancel_action"))
@@ -2192,7 +2198,7 @@ async def move_employee(call: telebot.types.CallbackQuery):
         return
     viewer, target, parsed = access
     branch = parsed[1]
-    if branch not in BRANCHES:
+    if not await _is_known_branch(branch):
         await bot.answer_callback_query(call.id, "Такого филиала нет.", show_alert=True)
         return
     tid = target['telegram_id']
