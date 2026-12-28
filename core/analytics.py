@@ -1,4 +1,4 @@
-"""Аналитика, медианы, планы продаж, бонусы, ФОТ, выработка на час и лидерборды."""
+"""Аналитика, медианы, планы продаж, ФОТ и сухая операционная статистика."""
 from datetime import date, datetime, timedelta
 import statistics
 import time
@@ -6,7 +6,7 @@ import time
 import db
 import shifts
 from core import NotFoundError, PermissionDeniedError, ValidationDomainError
-from core.hr import compute_shift_duration_minutes
+from core.hr import compute_shift_duration_minutes, is_waiter_position
 from core.permissions import (
     Permission,
     can_access_branch,
@@ -199,7 +199,7 @@ async def get_worker_compensation_overview(actor, user_id: int, period_month: st
         ) as cur:
             personal_sales_months = {r["period_month"]: r["actual_amount"] for r in await cur.fetchall()}
 
-        bonus_bp = rate_row["bonus_percent_bp"] if rate_row else 0
+        bonus_bp = 0 if is_waiter_position(target["position"]) else (rate_row["bonus_percent_bp"] if rate_row else 0)
         personal_months = set(personal_ts_months) | set(personal_sales_months)
         personal_monthly_totals = [
             personal_ts_months.get(m, 0) + compute_sales_bonus(personal_sales_months.get(m, 0), bonus_bp)
@@ -212,7 +212,7 @@ async def get_worker_compensation_overview(actor, user_id: int, period_month: st
             async with conn.execute(
                 """
                 WITH active_staff AS (
-                    SELECT telegram_id FROM users WHERE branch_id = ? AND status = ?
+                    SELECT telegram_id, position FROM users WHERE branch_id = ? AND status = ?
                 ),
                 latest_rates AS (
                     SELECT sr.user_id, sr.bonus_percent_bp
@@ -231,18 +231,22 @@ async def get_worker_compensation_overview(actor, user_id: int, period_month: st
                     JOIN active_staff a ON a.telegram_id = sp.user_id
                 )
                 SELECT
+                    a.position AS position,
                     COALESCE(ts_m.pay, 0) AS pay,
                     COALESCE(sp_m.actual_amount, 0) AS sales,
                     COALESCE(lr.bonus_percent_bp, 0) AS bp
                 FROM ts_m
+                JOIN active_staff a ON a.telegram_id = ts_m.user_id
                 LEFT JOIN sp_m ON sp_m.user_id = ts_m.user_id AND sp_m.m = ts_m.m
                 LEFT JOIN latest_rates lr ON lr.user_id = ts_m.user_id
                 UNION ALL
                 SELECT
+                    a.position AS position,
                     0 AS pay,
                     sp_m.actual_amount AS sales,
                     COALESCE(lr.bonus_percent_bp, 0) AS bp
                 FROM sp_m
+                JOIN active_staff a ON a.telegram_id = sp_m.user_id
                 LEFT JOIN ts_m ON ts_m.user_id = sp_m.user_id AND ts_m.m = sp_m.m
                 LEFT JOIN latest_rates lr ON lr.user_id = sp_m.user_id
                 WHERE ts_m.user_id IS NULL
@@ -250,7 +254,8 @@ async def get_worker_compensation_overview(actor, user_id: int, period_month: st
                 (target["branch_id"], db.USER_ACTIVE),
             ) as cur:
                 for r in await cur.fetchall():
-                    branch_monthly_totals.append(r["pay"] + compute_sales_bonus(r["sales"], r["bp"]))
+                    r_bp = 0 if is_waiter_position(r["position"]) else r["bp"]
+                    branch_monthly_totals.append(r["pay"] + compute_sales_bonus(r["sales"], r_bp))
 
     target_amount = plan_row["target_amount"] if plan_row else 0
     actual_amount = plan_row["actual_amount"] if plan_row else 0
@@ -279,14 +284,12 @@ async def get_worker_compensation_overview(actor, user_id: int, period_month: st
     }
 
 
-async def calculate_weekly_leaderboard(
+async def get_weekly_branch_stats(
     actor,
     branch_id: int,
     week_start: str,
-    top1_bonus_amount: int = 15_000,
-    persist: bool = True,
 ) -> dict:
-    """Лидерборд эффективности недели по филиалу, медиана и Топ-1 бонус."""
+    """Сухая недельная статистика по сотрудникам филиала (без рангов и игровых бонусов)."""
     require_permission(actor, Permission.VIEW_BRANCH_LEADERBOARD, target_branch_id=branch_id)
     try:
         start_dt = date.fromisoformat(week_start)
@@ -305,6 +308,7 @@ async def calculate_weekly_leaderboard(
             SELECT u.telegram_id, u.full_name, u.position, u.role
             FROM users u
             WHERE (u.branch_id = ? OR u.branch = ?) AND u.status = ?
+            ORDER BY u.full_name, u.telegram_id
             """,
             (branch_id, branch["name"], db.USER_ACTIVE),
         ) as cur:
@@ -349,7 +353,7 @@ async def calculate_weekly_leaderboard(
         ) as cur:
             chk_by_user = {r["user_id"]: r["cnt"] for r in await cur.fetchall()}
 
-        entries = []
+        employees = []
         for u in users:
             uid = u["telegram_id"]
             work_shifts = [
@@ -372,88 +376,43 @@ async def calculate_weekly_leaderboard(
                 elif "опоздание" not in (a["note"] or ""):
                     on_time += 1
 
-            planned_cnt = len(work_shifts)
             att_cnt = len(att_list)
-            att_ratio = min(1.0, att_cnt / planned_cnt) if planned_cnt > 0 else (1.0 if att_cnt > 0 else 0.0)
-            on_time_ratio = (on_time / att_cnt) if att_cnt > 0 else 0.0
-
-            expected_chk = checklist_total * max(1, att_cnt) if (checklist_total > 0 and att_cnt > 0) else 0
-            chk_ratio = min(1.0, chk_by_user.get(uid, 0) / expected_chk) if expected_chk > 0 else 0.0
+            expected_chk = checklist_total * att_cnt if (checklist_total > 0 and att_cnt > 0) else 0
+            completed_chk = chk_by_user.get(uid, 0)
 
             plan = plans_by_user.get(uid)
             sales_actual = plan["actual_amount"] if plan else 0
             sales_target = plan["target_amount"] if plan else 0
-            sales_ratio = min(1.5, sales_actual / sales_target) if sales_target > 0 else (0.5 if sales_actual > 0 else 0.0)
 
-            score = round(att_ratio * 30.0 + on_time_ratio * 25.0 + chk_ratio * 15.0 + sales_ratio * 30.0, 2)
-            entries.append(
+            employees.append(
                 {
                     "user_id": uid,
                     "full_name": u["full_name"],
                     "position": u["position"],
                     "role": u["role"],
-                    "score": score,
+                    "planned_shifts": len(work_shifts),
+                    "attended_count": att_cnt,
+                    "on_time_count": on_time,
+                    "late_minutes": late_total,
+                    "checklist_completed": completed_chk,
+                    "checklist_expected": expected_chk,
                     "sales_actual": sales_actual,
                     "sales_target": sales_target,
-                    "on_time_count": on_time,
-                    "attended_count": att_cnt,
-                    "late_minutes": late_total,
-                    "is_top1_bonus": False,
-                    "bonus_amount": 0,
                 }
             )
-
-        entries.sort(key=lambda e: (-e["score"], -e["sales_actual"], e["late_minutes"], e["user_id"]))
-        for idx, item in enumerate(entries, start=1):
-            item["rank"] = idx
-            if idx == 1 and item["score"] > 0:
-                item["is_top1_bonus"] = True
-                item["bonus_amount"] = int(top1_bonus_amount)
-
-        if persist and entries:
-            await conn.execute("BEGIN IMMEDIATE")
-            try:
-                for item in entries:
-                    await conn.execute(
-                        """
-                        INSERT INTO weekly_efficiency
-                            (week_start, branch_id, user_id, score, rank, is_top1_bonus, bonus_amount)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(week_start, branch_id, user_id) DO UPDATE SET
-                            score = excluded.score,
-                            rank = excluded.rank,
-                            is_top1_bonus = excluded.is_top1_bonus,
-                            bonus_amount = excluded.bonus_amount
-                        """,
-                        (
-                            week_start,
-                            branch_id,
-                            item["user_id"],
-                            item["score"],
-                            item["rank"],
-                            1 if item["is_top1_bonus"] else 0,
-                            item["bonus_amount"],
-                        ),
-                    )
-                await conn.commit()
-            except BaseException:
-                await conn.rollback()
-                raise
 
     return {
         "branch_id": branch_id,
         "branch_name": branch["name"],
         "week_start": week_start,
         "week_end": week_end,
-        "median_score": compute_median([e["score"] for e in entries]),
-        "median_sales": compute_median([e["sales_actual"] for e in entries]),
-        "top_performer": entries[0] if entries and entries[0]["is_top1_bonus"] else None,
-        "leaderboard": entries,
+        "median_sales": compute_median([e["sales_actual"] for e in employees]),
+        "employees": employees,
     }
 
 
 async def get_manager_team_efficiency(actor, manager_id: int, period_month: str) -> dict:
-    """Эффективность закреплённой команды менеджера + его ранг среди менеджеров и филиалов."""
+    """Сухая статистика по закреплённой команде менеджера (без игровых рангов)."""
     _validate_month(period_month)
     mgr = await db.get_user(manager_id)
     if not mgr:
@@ -518,46 +477,14 @@ async def get_manager_team_efficiency(actor, manager_id: int, period_month: str)
                         }
                     )
 
-        # Рейтинг среди всех менеджеров/управляющих и рейтинг филиалов
-        async with conn.execute(
-            """
-            SELECT u.telegram_id, u.full_name, u.branch_id,
-                   COALESCE((SELECT sp.actual_amount FROM sales_plans sp WHERE sp.user_id = u.telegram_id AND sp.period_month = ?), 0) AS own_sales,
-                   COALESCE((SELECT SUM(sp2.actual_amount) FROM sales_plans sp2 WHERE sp2.branch_id = u.branch_id AND sp2.period_month = ?), 0) AS branch_sales
-            FROM users u
-            WHERE u.role IN (?, ?) AND u.status = ?
-            ORDER BY branch_sales DESC, own_sales DESC, u.telegram_id
-            """,
-            (period_month, period_month, db.ROLE_MANAGER, db.ROLE_BRANCH_ADMIN, db.USER_ACTIVE),
-        ) as cur:
-            mgr_rows = await cur.fetchall()
-
-        async with conn.execute(
-            """
-            SELECT b.id AS branch_id, b.name,
-                   COALESCE(SUM(sp.actual_amount), 0) AS total_sales
-            FROM branches b
-            LEFT JOIN sales_plans sp ON sp.branch_id = b.id AND sp.period_month = ?
-            WHERE b.is_active = 1
-            GROUP BY b.id
-            ORDER BY total_sales DESC, b.id
-            """,
-            (period_month,),
-        ) as cur:
-            branch_rows = await cur.fetchall()
-
-    mgr_rank = next((i + 1 for i, r in enumerate(mgr_rows) if r["telegram_id"] == manager_id), None)
-    branch_rank = next((i + 1 for i, r in enumerate(branch_rows) if r["branch_id"] == mgr["branch_id"]), None)
-
     return {
         "manager_id": manager_id,
         "branch_id": mgr["branch_id"],
         "period_month": period_month,
-        "manager_rank": mgr_rank,
-        "total_managers": len(mgr_rows),
-        "branch_rank": branch_rank,
-        "total_branches": len(branch_rows),
         "team_size": len(team_members),
+        "team_worked_hours": round(sum(m["worked_hours"] for m in team_members), 2),
+        "team_late_minutes": sum(m["late_minutes"] for m in team_members),
+        "team_sales_total": sum(m["actual_amount"] for m in team_members),
         "team_median_sales": compute_median([m["actual_amount"] for m in team_members]),
         "team_members": team_members,
     }
@@ -659,26 +586,16 @@ async def get_network_analytics(
 
         async with conn.execute(
             """
-            SELECT sp.branch_id, sp.user_id, sp.target_amount, sp.actual_amount,
+            SELECT sp.branch_id, sp.user_id, sp.target_amount, sp.actual_amount, u.position,
                    COALESCE((SELECT sr.bonus_percent_bp FROM staffing_rates sr
                              WHERE sr.user_id = sp.user_id ORDER BY sr.effective_from DESC, sr.id DESC LIMIT 1), 0) AS bp
             FROM sales_plans sp
+            JOIN users u ON u.telegram_id = sp.user_id
             WHERE sp.period_month = ?
             """,
             (period_month,),
         ) as cur:
             plan_rows = await cur.fetchall()
-
-        async with conn.execute(
-            """
-            SELECT branch_id, COALESCE(SUM(bonus_amount), 0) AS top1_bonus
-            FROM weekly_efficiency
-            WHERE week_start >= ? AND week_start <= ? AND is_top1_bonus = 1
-            GROUP BY branch_id
-            """,
-            (date_from, date_to),
-        ) as cur:
-            top1_by_branch = {r["branch_id"]: r["top1_bonus"] for r in await cur.fetchall()}
 
         async with conn.execute(
             """
@@ -715,13 +632,14 @@ async def get_network_analytics(
     bonus_by_branch: dict[int, int] = {}
     for p in plan_rows:
         bid = p["branch_id"]
-        st = plans_by_branch.setdefault(bid, {"count": 0, "target_sum": 0, "actual_sum": 0, "overachievers": 0})
+        st = plans_by_branch.setdefault(bid, {"count": 0, "target_sum": 0, "actual_sum": 0, "completed": 0})
         st["count"] += 1
         st["target_sum"] += p["target_amount"]
         st["actual_sum"] += p["actual_amount"]
         if p["target_amount"] > 0 and p["actual_amount"] >= p["target_amount"]:
-            st["overachievers"] += 1
-        bonus_by_branch[bid] = bonus_by_branch.get(bid, 0) + compute_sales_bonus(p["actual_amount"], p["bp"])
+            st["completed"] += 1
+        if not is_waiter_position(p["position"]):
+            bonus_by_branch[bid] = bonus_by_branch.get(bid, 0) + compute_sales_bonus(p["actual_amount"], p["bp"])
 
     # Опоздания с точными минутами
     on_time_count = 0
@@ -761,7 +679,7 @@ async def get_network_analytics(
         b_base_fot = sum(ts_by_branch_day.get((bid, d), {}).get("fot", 0) for d in b_days)
         b_mins = sum(ts_by_branch_day.get((bid, d), {}).get("actual_minutes", 0) for d in b_days)
         b_rev = sum(rev_by_branch_day.get((bid, d), 0) for d in b_days)
-        b_bonuses = bonus_by_branch.get(bid, 0) + top1_by_branch.get(bid, 0)
+        b_bonuses = bonus_by_branch.get(bid, 0)
         b_total_fot = b_base_fot + b_bonuses
         b_hours = round(b_mins / 60.0, 2)
         b_output = round(b_rev / b_hours, 2) if b_hours > 0 else 0.0
@@ -809,7 +727,7 @@ async def get_network_analytics(
                     }
                 )
 
-        p_stat = plans_by_branch.get(bid, {"count": 0, "target_sum": 0, "actual_sum": 0, "overachievers": 0})
+        p_stat = plans_by_branch.get(bid, {"count": 0, "target_sum": 0, "actual_sum": 0, "completed": 0})
         l_stat = late_by_branch.get(bid, {"on_time": 0, "late": 0, "late_minutes": 0})
         b_checkins = l_stat["on_time"] + l_stat["late"]
         b_on_time_pct = round((l_stat["on_time"] / b_checkins) * 100.0, 1) if b_checkins > 0 else 100.0
@@ -830,17 +748,14 @@ async def get_network_analytics(
                 "plans_target_sum": p_stat["target_sum"],
                 "plans_actual_sum": p_stat["actual_sum"],
                 "plan_completion_percent": b_plan_pct,
-                "overachievers_count": p_stat["overachievers"],
+                "plans_completed_count": p_stat["completed"],
                 "on_time_count": l_stat["on_time"],
                 "late_count": l_stat["late"],
                 "on_time_percent": b_on_time_pct,
             }
         )
 
-    branch_leaderboard = sorted(
-        branch_summaries,
-        key=lambda x: (-x["output_per_person_hour"], -x["revenue_amount"], x["fot_share_percent"], x["branch_id"]),
-    )
+    branch_summaries.sort(key=lambda x: (x["branch_name"], x["branch_id"]))
 
     total_rev = sum(b["revenue_amount"] for b in branch_summaries)
     total_fot = sum(b["fot_total"] for b in branch_summaries)
@@ -862,7 +777,7 @@ async def get_network_analytics(
             "plans_count": sum(b["plans_count"] for b in branch_summaries),
             "plans_target_sum": sum(b["plans_target_sum"] for b in branch_summaries),
             "plans_actual_sum": sum(b["plans_actual_sum"] for b in branch_summaries),
-            "overachievers_count": sum(b["overachievers_count"] for b in branch_summaries),
+            "plans_completed_count": sum(b["plans_completed_count"] for b in branch_summaries),
         },
         "lateness_summary": {
             "total_checkins": total_checkins,
@@ -873,5 +788,5 @@ async def get_network_analytics(
             "late_employees": late_employees,
         },
         "irrational_fot_alerts": irrational_alerts,
-        "branch_leaderboard": branch_leaderboard,
+        "branch_summaries": branch_summaries,
     }

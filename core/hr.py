@@ -9,6 +9,13 @@ from core.schedules import checkin_note, shift_interval_minutes, shift_start_min
 
 VALID_SALARY_TYPES = frozenset({"hourly", "per_shift", "fixed_plus_bonus"})
 VALID_TIMESHEET_STATUSES = frozenset({"auto", "verified", "adjusted"})
+WAITER_POSITION_KEYWORDS = ("официант", "даяршы", "waiter")
+
+
+def is_waiter_position(position: str | None) -> bool:
+    """Возвращает True, если должность относится к официантам (бонусы отключены)."""
+    low = (position or "").strip().lower()
+    return any(kw in low for kw in WAITER_POSITION_KEYWORDS)
 
 
 def compute_shift_duration_minutes(shift_time: str | None) -> int:
@@ -56,6 +63,10 @@ async def set_staffing_rate(
     target = await db.get_user(user_id)
     if not target:
         raise NotFoundError("Сотрудник не найден.")
+    if is_waiter_position(target["position"]):
+        if salary_type == "fixed_plus_bonus" or int(bonus_percent_bp) > 0:
+            raise ValidationDomainError("Для официантов бонусы отключены.")
+        bonus_percent_bp = 0
 
     now = int(time.time()) if now_ts is None else int(now_ts)
     async with db.open_db() as conn:
@@ -99,7 +110,11 @@ async def get_staffing_rates(actor, branch_id: int | None = None, user_id: int |
             """,
             (branch_id, branch_id, user_id, user_id),
         ) as cur:
-            return [dict(r) for r in await cur.fetchall()]
+            rows = [dict(r) for r in await cur.fetchall()]
+    for r in rows:
+        if is_waiter_position(r.get("position")):
+            r["bonus_percent_bp"] = 0
+    return rows
 
 
 async def get_effective_rate_for_user(conn, user_id: int, on_date: str):
@@ -260,7 +275,11 @@ async def list_timesheets(
             """,
             (branch_id, branch_id, date_from, date_from, date_to, date_to, limit, offset),
         ) as cur:
-            return [dict(r) for r in await cur.fetchall()]
+            rows = [dict(r) for r in await cur.fetchall()]
+    for r in rows:
+        if is_waiter_position(r.get("position")):
+            r["bonus_percent_bp"] = 0
+    return rows
 
 
 async def adjust_or_verify_timesheet(

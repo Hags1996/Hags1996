@@ -11,11 +11,11 @@ from conftest import ADMIN_ID, FIXED_TODAY, run
 from core import ConflictError, InviteInvalidError, PermissionDeniedError, ValidationDomainError
 from core.ai_hooks import DefaultKnowledgeAssistant, DomainEvent, event_bus
 from core.analytics import (
-    calculate_weekly_leaderboard,
     compute_median,
     compute_sales_bonus,
     get_manager_team_efficiency,
     get_network_analytics,
+    get_weekly_branch_stats,
     get_worker_compensation_overview,
     record_branch_revenue,
     set_sales_plan,
@@ -27,6 +27,8 @@ from core.hr import (
     compute_accrued_pay,
     compute_shift_duration_minutes,
     generate_timesheets,
+    get_staffing_rates,
+    is_waiter_position,
     set_staffing_rate,
 )
 from core.knowledge import complete_checklist_item, get_checklist_with_status, list_knowledge, seed_default_knowledge
@@ -395,20 +397,28 @@ def test_hr_timesheets_compensation_leaderboard_and_network_fot(env_db):
     assert comp["personal_monthly_median_pay"] == 46_000.0
     assert comp["branch_monthly_median_pay"] == 32_000.0  # median([46000, 18000])
 
-    # Чек-лист, лидерборд недели и Топ-1 бонус
+    # Чек-лист и сухая недельная статистика (без игровых рангов и Топ-1 бонуса)
     run(seed_default_knowledge())
     chk = run(get_checklist_with_status(w1, abaya_id, d1))
     assert chk
     run(complete_checklist_item(w1, chk[0]["id"], d1))
-    lb = run(calculate_weekly_leaderboard(w1, abaya_id, "2026-10-04", top1_bonus_amount=15_000))
-    assert lb["top_performer"]["user_id"] == 201
-    assert lb["top_performer"]["bonus_amount"] == 15_000
+    stats = run(get_weekly_branch_stats(w1, abaya_id, "2026-10-04"))
+    assert "top_performer" not in stats and "leaderboard" not in stats and "median_score" not in stats
+    emp_201 = next(e for e in stats["employees"] if e["user_id"] == 201)
+    assert emp_201["planned_shifts"] == 2
+    assert emp_201["attended_count"] == 2
+    assert emp_201["on_time_count"] == 1
+    assert emp_201["late_minutes"] == 30
+    assert emp_201["checklist_completed"] == 1
+    assert "rank" not in emp_201 and "bonus_amount" not in emp_201 and "is_top1_bonus" not in emp_201
 
-    # Менеджер видит свою команду и ранг
+    # Менеджер видит сухую статистику своей команды (без рангов)
     run(add_manager_team_link(mgr, 301, 201, abaya_id))
     team = run(get_manager_team_efficiency(mgr, 301, month))
     assert team["team_size"] == 1 and team["team_members"][0]["user_id"] == 201
-    assert team["manager_rank"] is not None and team["branch_rank"] is not None
+    assert team["team_late_minutes"] == 30
+    assert team["team_sales_total"] == 420_000
+    assert "manager_rank" not in team and "branch_rank" not in team
 
     # Выручка филиалов: Абая d1 нормальная (250 000), d2 просела (20 000 при ФОТ 17 500 -> > 35%)
     run(record_branch_revenue(ops, abaya_id, d1, 250_000))
@@ -416,11 +426,61 @@ def test_hr_timesheets_compensation_leaderboard_and_network_fot(env_db):
     run(record_branch_revenue(ops, gagarina_id, d1, 180_000))
 
     net = run(get_network_analytics(ops, d1, d2, month, fot_threshold_pct=35.0))
-    assert net["plans_summary"]["overachievers_count"] == 1
+    assert net["plans_summary"]["plans_completed_count"] == 1
+    assert "branch_leaderboard" not in net and len(net["branch_summaries"]) >= 2
     assert net["lateness_summary"]["late_count"] == 1
     assert net["lateness_summary"]["on_time_count"] == 3
     assert net["lateness_summary"]["late_employees"][0]["late_minutes"] == 30
     assert any(a["branch_id"] == abaya_id and a["date_str"] == d2 for a in net["irrational_fot_alerts"])
+
+
+def test_waiters_have_no_bonuses_anywhere(env_db):
+    abaya_id = env_db["abaya"]["id"]
+    hr = run(db.get_user(501))
+    ops = run(db.get_user(601))
+    mgr = run(db.get_user(301))
+    month = "2026-10"
+
+    assert is_waiter_position("Официант")
+    assert is_waiter_position("Старший официант")
+    assert is_waiter_position("Даяршы")
+    assert is_waiter_position("Waiter")
+    assert not is_waiter_position("Бариста")
+
+    run(db.add_user(901, "Тест Официант", "Абая", "Официант", db.ROLE_WORKER, db.USER_ACTIVE))
+    waiter = run(db.get_user(901))
+
+    # Нельзя назначить официанту процентный бонус или схему fixed_plus_bonus
+    with pytest.raises(ValidationDomainError):
+        run(set_staffing_rate(hr, 901, "hourly", 2000, 250, "2026-10-01"))
+    with pytest.raises(ValidationDomainError):
+        run(set_staffing_rate(hr, 901, "fixed_plus_bonus", 150000, 0, "2026-10-01"))
+
+    # Обычная ставка без бонуса разрешена
+    rate = run(set_staffing_rate(hr, 901, "hourly", 2000, 0, "2026-10-01"))
+    assert rate["bonus_percent_bp"] == 0
+
+    # Даже если в БД осталась старая запись с бонусом, при расчётах официант получает 0 бонуса
+    async def _inject_legacy_bonus():
+        async with db.open_db() as conn:
+            await conn.execute("UPDATE staffing_rates SET bonus_percent_bp = 500 WHERE user_id = 901")
+            await conn.commit()
+
+    run(_inject_legacy_bonus())
+    rates = run(get_staffing_rates(hr, user_id=901))
+    assert rates[0]["bonus_percent_bp"] == 0
+
+    run(set_sales_plan(waiter, 901, month, target_amount=400_000))
+    run(update_sales_actual(mgr, 901, month, actual_amount=500_000))
+    comp = run(get_worker_compensation_overview(waiter, 901, month))
+    assert comp["bonus_percent_bp"] == 0
+    assert comp["expected_bonus"] == 0
+    assert comp["current_bonus"] == 0
+    assert comp["current_total_pay"] == comp["accrued_base_pay"]
+
+    net = run(get_network_analytics(ops, "2026-10-01", "2026-10-31", month))
+    abaya_sum = next(b for b in net["branch_summaries"] if b["branch_id"] == abaya_id)
+    assert abaya_sum["fot_bonuses"] == 0
 
 
 def test_ai_hooks_and_knowledge_assistant(env_db):

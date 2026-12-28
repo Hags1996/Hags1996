@@ -1,4 +1,4 @@
-"""Маршруты аналитики: личный план/бонус/медиана, команда менеджера, лидерборд, ФОТ и сеть."""
+"""Маршруты аналитики: личный план/медиана, команда менеджера, недельная сводка, ФОТ и сеть."""
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Query
@@ -13,9 +13,9 @@ from api.schemas import (
     SalesPlanUpsertRequest,
 )
 from core.analytics import (
-    calculate_weekly_leaderboard,
     get_manager_team_efficiency,
     get_network_analytics,
+    get_weekly_branch_stats,
     get_worker_compensation_overview,
     record_branch_revenue,
     set_sales_plan,
@@ -55,16 +55,16 @@ async def set_employee_sales_actual(body: SalesActualUpdateRequest, user=Depends
     )
 
 
+@router.get("/branches/{branch_id}/weekly-stats")
 @router.get("/branches/{branch_id}/leaderboard")
-async def branch_leaderboard(
+async def branch_weekly_stats(
     branch_id: int,
     week_start: IsoDateStr | None = None,
-    top1_bonus: int = Query(default=15_000, ge=0, le=1_000_000),
     user=Depends(get_current_user),
 ):
     today = shifts._today()
     ws = week_start or (today - timedelta(days=today.weekday())).isoformat()
-    return await calculate_weekly_leaderboard(user, branch_id, ws, top1_bonus_amount=top1_bonus)
+    return await get_weekly_branch_stats(user, branch_id, ws)
 
 
 @router.get("/manager/team")
