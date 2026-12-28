@@ -102,7 +102,7 @@ def test_migration_v5_to_v6_preserves_all_data_and_creates_backup(tmp_path, monk
 
     con = sqlite3.connect(path)
     try:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION == 6
+        assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION == 7
         assert con.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
 
         # Старые данные сохранены полностью

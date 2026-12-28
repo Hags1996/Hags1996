@@ -725,9 +725,12 @@ async def cmd_profile(message: telebot.types.Message):
         await bot.send_message(message.chat.id, NOT_REGISTERED_TEXT)
         return
 
+    emp_code = user["employee_code"] if "employee_code" in user.keys() else ""
+    code_line = f"🔢 <b>Код сотрудника:</b> <code>{esc(emp_code)}</code>\n" if emp_code else ""
     text = (
         "👤 <b>Ваш профиль в системе:</b>\n\n"
         f"🆔 <b>Telegram ID:</b> <code>{user['telegram_id']}</code>\n"
+        f"{code_line}"
         f"🏷 <b>ФИО:</b> {esc(user['full_name'])}\n"
         f"🏢 <b>Филиал:</b> {esc(user['branch'])}\n"
         f"💼 <b>Должность:</b> {esc(user['position'])}\n"
@@ -1978,9 +1981,12 @@ async def process_edit_time(message: telebot.types.Message):
 # Руководитель — сотрудники своего филиала, Администратор — любые.
 # =====================================================================
 def card_text(target) -> str:
+    emp_code = target["employee_code"] if "employee_code" in target.keys() else ""
+    code_line = f"🔢 <b>Код:</b> <code>{esc(emp_code)}</code>\n" if emp_code else ""
     return (
         "👤 <b>Карточка сотрудника</b>\n\n"
         f"🏷 <b>ФИО:</b> {esc(target['full_name'])}\n"
+        f"{code_line}"
         f"💼 <b>Должность:</b> {esc(target['position'])}\n"
         f"🏢 <b>Филиал:</b> {esc(target['branch'])}\n"
         f"🔑 <b>Роль:</b> {ROLE_NAMES.get(target['role'], esc(target['role']))}\n"

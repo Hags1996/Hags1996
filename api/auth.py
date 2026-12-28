@@ -66,6 +66,7 @@ def _user_dto(row) -> UserDto:
         position=row["position"],
         role=row["role"],
         status=row["status"],
+        employee_code=row["employee_code"] or "",
     )
 
 

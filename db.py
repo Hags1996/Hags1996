@@ -5,8 +5,10 @@ import hashlib
 import logging
 import os
 import re
+import secrets
 import sqlite3
-from datetime import date
+import time
+from datetime import date, datetime
 from pathlib import Path
 
 import aiosqlite
@@ -63,8 +65,12 @@ USER_INACTIVE = "inactive"  # уволен / отклонён: доступ за
 
 # Филиал первого Администратора: ему филиал не важен, он выбирает его кнопками
 NO_BRANCH = "—"
+NO_BRANCH_CODE = "000000"
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
+
+BRANCH_CODE_RE = re.compile(r"^[A-Z0-9]{6}$")
+_CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 _DEFAULT_BRANCH_SLUGS = {
     "Гагарина": "gagarina",
@@ -80,6 +86,109 @@ _CYR_TO_LAT = {
     "ә": "a", "ғ": "g", "қ": "q", "ң": "n", "ө": "o", "ұ": "u", "ү": "u",
     "һ": "h", "і": "i",
 }
+
+# Однобуквенное приведение русских и казахских букв к ближайшей по звучанию латинской букве
+_CHAR_TO_SINGLE_LAT = {
+    "а": "A", "б": "B", "в": "V", "г": "G", "д": "D", "е": "E", "ё": "E",
+    "ж": "Z", "з": "Z", "и": "I", "й": "Y", "к": "K", "л": "L", "м": "M",
+    "н": "N", "о": "O", "п": "P", "р": "R", "с": "S", "т": "T", "у": "U",
+    "ф": "F", "х": "H", "ц": "C", "ч": "C", "ш": "S", "щ": "S",
+    "ы": "Y", "э": "E", "ю": "U", "я": "Y",
+    "ә": "A", "ғ": "G", "қ": "K", "ң": "N", "ө": "O", "ұ": "U", "ү": "U",
+    "һ": "H", "і": "I",
+}
+
+
+def _char_to_latin(ch: str) -> str:
+    if ch.isascii() and ch.isalpha():
+        return ch.upper()
+    return _CHAR_TO_SINGLE_LAT.get(ch.lower(), "")
+
+
+def to_single_latin_letter(text: str) -> str:
+    """Первая буква текста в виде одной заглавной латинской буквы (A-Z)."""
+    for ch in (text or ""):
+        lat = _char_to_latin(ch)
+        if lat:
+            return lat
+    return "X"
+
+
+def extract_initials(full_name: str) -> str:
+    """Инициалы ФИО в латинице (по 1 букве на слово, без пробелов и дефисов)."""
+    parts = re.findall(r"[^\s\-_.,/]+", full_name or "")
+    letters = []
+    for part in parts:
+        for ch in part:
+            lat = _char_to_latin(ch)
+            if lat:
+                letters.append(lat)
+                break
+    return "".join(letters) or "X"
+
+
+def normalize_branch_code(branch_code: str) -> str:
+    """Проверить и привести 6-символьный код филиала к формату [A-Z0-9]{6}."""
+    clean = (branch_code or "").strip().upper()
+    if not BRANCH_CODE_RE.fullmatch(clean):
+        raise ValueError("Код филиала должен состоять ровно из 6 латинских букв или цифр.")
+    return clean
+
+
+def generate_branch_code(name: str, existing_codes: set[str] | None = None) -> str:
+    """Сгенерировать уникальный 6-символьный код филиала [A-Z0-9]{6} без пробелов и дефисов."""
+    chars = []
+    for ch in (name or ""):
+        if ch.isascii() and ch.isdigit():
+            chars.append(ch)
+        else:
+            lat = _char_to_latin(ch)
+            if lat:
+                chars.append(lat)
+    base = "".join(chars) or "BR"
+    existing = existing_codes or set()
+    cand = base[:6].ljust(6, "0")
+    if cand not in existing:
+        return cand
+    for n in range(1, 100):
+        suffix = str(n)
+        head_len = 6 - len(suffix)
+        cand = base[:head_len].ljust(head_len, "0") + suffix
+        if cand not in existing:
+            return cand
+    while True:
+        tail = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(3))
+        cand = base[:3].ljust(3, "0") + tail
+        if cand not in existing:
+            return cand
+
+
+def generate_employee_code(
+    created_at: int,
+    full_name: str,
+    branch_code: str | None,
+    position: str,
+    existing_codes: set[str] | None = None,
+    fallback_date: date | None = None,
+) -> str:
+    """Персональный код сотрудника (латиница/цифры, без пробелов и дефисов):
+    ГГГГММДД + инициалы ФИО + 6-символьный код филиала + 1-я буква должности + 3 случайных символа.
+    """
+    if created_at and int(created_at) > 0:
+        reg_date = datetime.fromtimestamp(int(created_at)).strftime("%Y%m%d")
+    else:
+        reg_date = (fallback_date or shifts._today()).strftime("%Y%m%d")
+    initials = extract_initials(full_name)
+    bcode = normalize_branch_code(branch_code) if branch_code else NO_BRANCH_CODE
+    pos_letter = to_single_latin_letter(position)
+    prefix = f"{reg_date}{initials}{bcode}{pos_letter}"
+    existing = existing_codes or set()
+    for _ in range(100):
+        rand3 = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(3))
+        code = f"{prefix}{rand3}"
+        if code not in existing:
+            return code
+    raise RuntimeError("Не удалось сгенерировать уникальный код сотрудника.")
 
 _UPSERT_SHIFT_SQL = (
     "INSERT INTO schedules (user_id, date_str, shift_time) VALUES (?, ?, ?) "
@@ -173,17 +282,48 @@ async def init_db(first_superadmin_id: int, today: date | None = None):
         await _migrate(db, today)
 
         if first_superadmin_id:
-            async with db.execute("SELECT role FROM users WHERE telegram_id = ?", (first_superadmin_id,)) as cursor:
+            async with db.execute(
+                "SELECT role, full_name, position, created_at, employee_code FROM users WHERE telegram_id = ?",
+                (first_superadmin_id,),
+            ) as cursor:
                 user = await cursor.fetchone()
             if user:
+                emp_code = user[4] or ""
+                if not emp_code:
+                    async with db.execute("SELECT employee_code FROM users WHERE employee_code != ''") as c_emp:
+                        existing_emp = {r[0] for r in await c_emp.fetchall()}
+                    emp_code = generate_employee_code(
+                        user[3] or 0, user[1], NO_BRANCH_CODE, user[2], existing_emp, fallback_date=today
+                    )
                 await db.execute(
-                    "UPDATE users SET role = ?, status = ? WHERE telegram_id = ?",
-                    (ROLE_SUPERADMIN, USER_ACTIVE, first_superadmin_id)
+                    "UPDATE users SET role = ?, status = ?, employee_code = ? WHERE telegram_id = ?",
+                    (ROLE_SUPERADMIN, USER_ACTIVE, emp_code, first_superadmin_id),
                 )
             else:
+                async with db.execute("SELECT employee_code FROM users WHERE employee_code != ''") as c_emp:
+                    existing_emp = {r[0] for r in await c_emp.fetchall()}
+                reg_ts = (
+                    int(time.time())
+                    if today == shifts._today()
+                    else int(datetime(today.year, today.month, today.day, 12, 0).timestamp())
+                )
+                emp_code = generate_employee_code(
+                    reg_ts, "Главный Администратор", NO_BRANCH_CODE, "Суперадмин", existing_emp, fallback_date=today
+                )
                 await db.execute(
-                    "INSERT INTO users (telegram_id, full_name, branch, position, role, status) VALUES (?, ?, ?, ?, ?, ?)",
-                    (first_superadmin_id, "Главный Администратор", NO_BRANCH, "Суперадмин", ROLE_SUPERADMIN, USER_ACTIVE)
+                    "INSERT INTO users "
+                    "(telegram_id, full_name, branch, position, role, status, created_at, employee_code) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        first_superadmin_id,
+                        "Главный Администратор",
+                        NO_BRANCH,
+                        "Суперадмин",
+                        ROLE_SUPERADMIN,
+                        USER_ACTIVE,
+                        reg_ts,
+                        emp_code,
+                    ),
                 )
         await db.commit()
 
@@ -571,6 +711,50 @@ async def _migrate(db, today: date):
         await db.execute("CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user ON refresh_tokens(user_id, revoked)")
         await db.execute("PRAGMA user_version = 6")
 
+    if version < 7:
+        async with db.execute("PRAGMA table_info(branches)") as cursor:
+            branch_cols = {row[1] for row in await cursor.fetchall()}
+        if "branch_code" not in branch_cols:
+            await db.execute("ALTER TABLE branches ADD COLUMN branch_code TEXT NOT NULL DEFAULT ''")
+
+        async with db.execute("SELECT id, name, branch_code FROM branches ORDER BY id") as cursor:
+            b_rows = await cursor.fetchall()
+        existing_bcodes = {r[2] for r in b_rows if r[2]}
+        bcode_by_id: dict[int, str] = {}
+        bcode_by_name: dict[str, str] = {}
+        for bid, bname, bcode in b_rows:
+            if not bcode:
+                bcode = generate_branch_code(bname, existing_bcodes)
+                existing_bcodes.add(bcode)
+                await db.execute("UPDATE branches SET branch_code = ? WHERE id = ?", (bcode, bid))
+            bcode_by_id[bid] = bcode
+            bcode_by_name[bname] = bcode
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_branches_branch_code ON branches(branch_code)")
+
+        async with db.execute("PRAGMA table_info(users)") as cursor:
+            user_cols = {row[1] for row in await cursor.fetchall()}
+        if "employee_code" not in user_cols:
+            await db.execute("ALTER TABLE users ADD COLUMN employee_code TEXT NOT NULL DEFAULT ''")
+
+        async with db.execute(
+            "SELECT telegram_id, full_name, branch, branch_id, position, created_at, employee_code "
+            "FROM users ORDER BY telegram_id"
+        ) as cursor:
+            u_rows = await cursor.fetchall()
+        existing_emp = {r[6] for r in u_rows if r[6]}
+        for uid, uname, ubranch, ubid, upos, ucreated, ucode in u_rows:
+            if not ucode:
+                bcode = (
+                    bcode_by_id.get(ubid)
+                    or (bcode_by_name.get(ubranch) if ubranch and ubranch != NO_BRANCH else None)
+                    or NO_BRANCH_CODE
+                )
+                ucode = generate_employee_code(ucreated or 0, uname, bcode, upos, existing_emp, fallback_date=today)
+                existing_emp.add(ucode)
+                await db.execute("UPDATE users SET employee_code = ? WHERE telegram_id = ?", (ucode, uid))
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_employee_code ON users(employee_code)")
+        await db.execute("PRAGMA user_version = 7")
+
 
 # ---------------------------------------------------------------------
 # Пользователи
@@ -582,22 +766,74 @@ async def get_user(telegram_id: int):
             return await cursor.fetchone()
 
 
+async def get_user_by_employee_code(employee_code: str):
+    clean = (employee_code or "").strip().upper()
+    if not clean:
+        return None
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM users WHERE employee_code = ?", (clean,)) as cursor:
+            return await cursor.fetchone()
+
+
 async def add_user(telegram_id: int, full_name: str, branch: str, position: str,
                    role: str = ROLE_WORKER, status: str = USER_ACTIVE,
-                   branch_id: int | None = None, created_at: int = 0):
+                   branch_id: int | None = None, created_at: int = 0,
+                   employee_code: str | None = None):
     async with _connect() as db:
         await db.execute("PRAGMA busy_timeout = 5000")
-        if branch_id is None and branch and branch != NO_BRANCH:
-            async with db.execute("SELECT id FROM branches WHERE name = ?", (branch,)) as cur:
-                row = await cur.fetchone()
-                if row:
-                    branch_id = row[0]
-        await db.execute(
-            "INSERT OR REPLACE INTO users (telegram_id, full_name, branch, position, role, status, branch_id, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (telegram_id, full_name, branch, position, role, status, branch_id, created_at)
-        )
-        await db.commit()
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            branch_code = NO_BRANCH_CODE
+            if branch_id is None and branch and branch != NO_BRANCH:
+                async with db.execute("SELECT id, branch_code FROM branches WHERE name = ?", (branch,)) as cur:
+                    row = await cur.fetchone()
+                    if row:
+                        branch_id, branch_code = row[0], row[1] or NO_BRANCH_CODE
+            elif branch_id is not None:
+                async with db.execute("SELECT branch_code FROM branches WHERE id = ?", (branch_id,)) as cur:
+                    row = await cur.fetchone()
+                    if row and row[0]:
+                        branch_code = row[0]
+
+            async with db.execute(
+                "SELECT created_at, employee_code FROM users WHERE telegram_id = ?",
+                (telegram_id,),
+            ) as cur:
+                existing = await cur.fetchone()
+
+            if existing and existing[1] and employee_code is None:
+                final_code = existing[1]
+                final_created = created_at if created_at > 0 else (existing[0] or int(time.time()))
+            else:
+                final_created = created_at if created_at > 0 else int(time.time())
+                if employee_code:
+                    final_code = employee_code.strip().upper()
+                else:
+                    async with db.execute("SELECT employee_code FROM users WHERE employee_code != ''") as cur:
+                        used_codes = {r[0] for r in await cur.fetchall()}
+                    final_code = generate_employee_code(final_created, full_name, branch_code, position, used_codes)
+
+            await db.execute(
+                "INSERT INTO users "
+                "(telegram_id, full_name, branch, position, role, status, branch_id, created_at, employee_code) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(telegram_id) DO UPDATE SET "
+                "full_name = excluded.full_name, "
+                "branch = excluded.branch, "
+                "position = excluded.position, "
+                "role = excluded.role, "
+                "status = excluded.status, "
+                "branch_id = excluded.branch_id, "
+                "created_at = excluded.created_at, "
+                "employee_code = excluded.employee_code",
+                (telegram_id, full_name, branch, position, role, status, branch_id, final_created, final_code),
+            )
+            await db.commit()
+            return final_code
+        except BaseException:
+            await db.rollback()
+            raise
 
 
 async def decide_registration(telegram_id: int, approve: bool):
@@ -1173,20 +1409,35 @@ async def get_branch_by_code(code: str):
             return await cursor.fetchone()
 
 
+async def get_branch_by_branch_code(branch_code: str):
+    clean = (branch_code or "").strip().upper()
+    if not clean:
+        return None
+    async with open_db() as db:
+        async with db.execute("SELECT * FROM branches WHERE branch_code = ?", (clean,)) as cursor:
+            return await cursor.fetchone()
+
+
 async def create_branch(name: str, code: str | None = None, address: str = "",
-                        info_json: str = "{}", created_at: int = 0) -> int:
+                        info_json: str = "{}", created_at: int = 0,
+                        branch_code: str | None = None) -> int:
     clean_name = name.strip()
+    norm_bcode = normalize_branch_code(branch_code) if branch_code is not None else None
     async with open_db() as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
-            async with db.execute("SELECT code FROM branches") as cur:
-                existing_codes = {r[0] for r in await cur.fetchall()}
+            async with db.execute("SELECT code, branch_code FROM branches") as cur:
+                rows = await cur.fetchall()
+            existing_codes = {r[0] for r in rows}
+            existing_bcodes = {r[1] for r in rows if r[1]}
             if code is None:
                 code = _slugify_branch(clean_name, existing_codes)
+            if norm_bcode is None:
+                norm_bcode = generate_branch_code(clean_name, existing_bcodes)
             cursor = await db.execute(
-                "INSERT INTO branches (code, name, address, info_json, is_active, created_at) "
-                "VALUES (?, ?, ?, ?, 1, ?)",
-                (code, clean_name, address.strip(), info_json, created_at),
+                "INSERT INTO branches (code, branch_code, name, address, info_json, is_active, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 1, ?)",
+                (code, norm_bcode, clean_name, address.strip(), info_json, created_at),
             )
             branch_id = cursor.lastrowid
             await db.commit()
