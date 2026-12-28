@@ -3,9 +3,9 @@ import time
 
 import db
 import shifts
-from core import ConflictError, NotFoundError, PermissionDeniedError, ValidationDomainError
+from core import NotFoundError, PermissionDeniedError, ValidationDomainError
 from core.permissions import Permission, can_access_branch, has_permission, require_permission
-from core.schedules import checkin_note, shift_interval_minutes, shift_start_minute
+from core.schedules import shift_interval_minutes, shift_start_minute
 
 VALID_SALARY_TYPES = frozenset({"hourly", "per_shift", "fixed_plus_bonus"})
 VALID_TIMESHEET_STATUSES = frozenset({"auto", "verified", "adjusted"})

@@ -1088,7 +1088,6 @@ async def process_registration_decision(call: telebot.types.CallbackQuery):
 # Время — из сообщения Telegram (message.date), а не из часов бота: бот мог спать.
 # =====================================================================
 # Код окна t принимается в окнах t−1…t+1: после показа он живёт от 1 до 2 окон (15–30 с)
-QR_VALID_SECONDS = 2 * qr.QR_WINDOW_SECONDS
 QR_NOT_SET_TEXT = "⚠️ Отметка не настроена. Сообщите руководителю."
 QR_BAD_CODE_TEXT = "❗️ Код не распознан. Отсканируйте QR на точке ещё раз."
 QR_EXPIRED_TEXT = "⏰ Код устарел, отсканируйте QR ещё раз."
@@ -2489,7 +2488,6 @@ async def main():
 
     # Добавление фильтров состояний
     bot.add_custom_filter(asyncio_filters.StateFilter(bot))
-    bot.add_custom_filter(asyncio_filters.IsDigitFilter())
 
     if os.getenv("WEBAPP_URL", "").strip() and not WEBAPP_URL:
         logger.warning("WEBAPP_URL должен начинаться с https:// — кнопка календаря выключена")

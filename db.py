@@ -723,16 +723,6 @@ async def get_branch_users(branch: str, status: str = USER_ACTIVE):
             return await cursor.fetchall()
 
 
-async def get_managers_and_admins(branch: str):
-    async with _connect() as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(
-            "SELECT * FROM users WHERE branch = ? AND role IN (?, ?) AND status = ?",
-            (branch, ROLE_MANAGER, ROLE_BRANCH_ADMIN, USER_ACTIVE)
-        ) as cursor:
-            return await cursor.fetchall()
-
-
 async def get_superadmins():
     """Активные Администраторы."""
     async with _connect() as db:
@@ -846,18 +836,6 @@ async def get_pending_requests(branch: str):
             WHERE u.branch = ? AND sr.status = ? AND u.status = ?
         """, (branch, REQUEST_PENDING, USER_ACTIVE)) as cursor:
             return await cursor.fetchall()
-
-
-async def get_request_branch(req_id: int):
-    """Филиал сотрудника, подавшего заявку (None, если заявки нет)."""
-    async with _connect() as db:
-        async with db.execute("""
-            SELECT u.branch FROM schedule_requests sr
-            JOIN users u ON sr.user_id = u.telegram_id
-            WHERE sr.id = ?
-        """, (req_id,)) as cursor:
-            row = await cursor.fetchone()
-            return row[0] if row else None
 
 
 async def get_request_info(req_id: int):
