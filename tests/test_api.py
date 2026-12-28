@@ -279,6 +279,12 @@ def test_end_to_end_branch_rbac_qr_hr_analytics_and_etag(api_client):
     assert api_client.get("/api/v1/analytics/network?date_from=2026-10-04&date_to=2026-10-04&month=2026-10", headers=hr_hdrs).status_code == 403
     net = api_client.get("/api/v1/analytics/network?date_from=2026-10-04&date_to=2026-10-04&month=2026-10", headers=ops_hdrs)
     assert net.status_code == 200 and net.json()["network_totals"]["revenue_amount"] == 150000
+    assert "branch_summaries" in net.json() and "branch_leaderboard" not in net.json()
+
+    # Сухая недельная сводка филиала без игрового Топ-1
+    weekly = api_client.get(f"/api/v1/analytics/branches/{abaya_id}/weekly-stats?week_start=2026-10-04", headers=w_hdrs)
+    assert weekly.status_code == 200
+    assert "employees" in weekly.json() and "top_performer" not in weekly.json()
 
     # ETag 304 Not Modified для мобильного кэширования
     etag = net.headers.get("etag")
